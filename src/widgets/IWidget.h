@@ -21,7 +21,7 @@ public:
     virtual std::wstring GetName() const = 0;
 
     virtual void OnInit(ID2D1RenderTarget* pRT, IDWriteFactory* pDWrite) = 0;
-    virtual void OnUpdate(float deltaTime) = 0;
+    virtual bool OnUpdate(float deltaTime) = 0;
     virtual void OnRender(ID2D1RenderTarget* pRT) = 0;
     virtual void OnMouseEvent(const MouseEvent& evt) = 0;
 

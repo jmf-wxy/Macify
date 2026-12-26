@@ -141,13 +141,16 @@ void CalendarWidget::UpdateCalendarInfo() {
     m_firstDayWeekday = firstDay.wDayOfWeek;
 }
 
-void CalendarWidget::OnUpdate(float deltaTime) {
+bool CalendarWidget::OnUpdate(float deltaTime) {
     m_timerAccumulator += deltaTime;
     // Check local time update every 60 seconds
     if (m_timerAccumulator >= 60.0f) {
         m_timerAccumulator = 0.0f;
+        int prevYear = m_year, prevMonth = m_month, prevDay = m_today;
         UpdateCalendarInfo();
+        return (m_year != prevYear || m_month != prevMonth || m_today != prevDay);
     }
+    return false;
 }
 
 void CalendarWidget::OnRender(ID2D1RenderTarget* pRT) {

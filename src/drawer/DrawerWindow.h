@@ -40,8 +40,15 @@ private:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     void Render();
-    void FilterApps();
+    void FilterApps(bool resetScroll = true);
     void LaunchSelected();
+
+    void ReloadAppsInternal(std::vector<std::unique_ptr<AppItem>> scanned, bool resetScroll);
+    void BeginAsyncScan();
+    void UndoLastDelete();
+    void ClampScroll();
+    void ScrollToSelection();
+    void ShowToastForDeleted();
 
     void OnKeyDown(WPARAM vk);
     void OnChar(wchar_t ch);
@@ -51,6 +58,9 @@ private:
     void OnLButtonUp(int x, int y);
     void OnRButtonUp(int x, int y);
     void OnDropFiles(HDROP hDrop);
+    D2D1_RECT_F GetTrashZoneRect() const;
+    bool IsOverTrashZone(int x, int y) const;
+    void BeginDelete(int idx, bool skipConfirm = false);
 
 private:
     HWND m_hwnd;
@@ -91,6 +101,24 @@ private:
     bool m_caretVisible;
     int m_selectedIndex;
     int m_hoveredIndex;
+    int m_pressedIndex = -1;
+    int m_launchingIndex = -1;
+    float m_launchAnimProgress = 0.0f;
+    int m_deletingIndex = -1;
+    float m_deleteAnimProgress = 0.0f;
+    std::wstring m_deletingName;
+    std::wstring m_deletingPath;
+    bool m_hasLoadedApps = false;
+
+    // Background scan state (results arrive via WM_APP_SCAN_DONE)
+    bool m_scanInFlight = false;
+    int m_scanGeneration = 0;
+
+    // Undo-delete toast
+    std::wstring m_toastName;
+    std::wstring m_toastPath;
+    bool m_toastVisible = false;
+    D2D1_RECT_F m_toastRect = { 0.0f, 0.0f, 0.0f, 0.0f };
 
     // Scrolling state
     float m_scrollOffset;
@@ -122,8 +150,7 @@ private:
 
     D2D1_RECT_F m_btnAddRect;
     bool m_isAddBtnHovered;
-    bool m_isHoveringDeleteBtn;
-    int m_hoveredDeleteIndex;
+    bool m_isHoveringTrash = false;
 };
 
 } // namespace Drawer

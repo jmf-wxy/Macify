@@ -32,8 +32,9 @@ public:
     void SetOnToggleLaunchpad(std::function<void()> callback) { m_onToggleLaunchpad = callback; }
     void SetIsLaunchpadOpenCallback(std::function<bool()> callback) { m_isLaunchpadOpen = callback; }
     void SetOnOpenSettings(std::function<void()> callback) { m_onOpenSettings = callback; }
+    void SetOnDropFiles(std::function<void(const std::wstring& filePath)> callback) { m_onDropFiles = std::move(callback); }
     void ApplySettings(float baseSize, float maxSize, float spread, float bottomMargin, 
-                       float barVisualHeight, float bgOpacity, bool showDot, bool showTooltip, bool autoHide);
+                       float barVisualHeight, float bgOpacity, bool showDot, bool showTooltip, bool autoHide, int slideSpeed = 1);
     void ApplyTheme(D2D1_COLOR_F bg, D2D1_COLOR_F border, float cornerRadius = 26.0f);
 
 private:
@@ -46,12 +47,17 @@ private:
     void OnLButtonDown(int x, int y);
     void OnLButtonUp(int x, int y);
     void OnRButtonUp(int x, int y);
+    void OnDropFiles(HDROP hDrop);
+    int ComputeInsertIndex(float localX) const;
     void AnimateStep();
 
     void UpdateLayoutPosition();
+    void UpdateBlurRegion();
     bool CheckOverlap();
     void UpdateAutoHide();
     void AnimateSlide();
+    void UpdateRunningStates();
+    void ActivateOrLaunchApp(const std::wstring& targetPath, bool forceNewInstance = false);
 
     void DrawLaunchpadIcon(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect);
     void DrawSettingsIcon(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect);
@@ -69,6 +75,7 @@ private:
     std::function<void()> m_onToggleLaunchpad;
     std::function<bool()> m_isLaunchpadOpen;
     std::function<void()> m_onOpenSettings;
+    std::function<void(const std::wstring& filePath)> m_onDropFiles;
 
     // Configurable parameters
     float m_baseSize;
@@ -86,9 +93,16 @@ private:
     bool m_showDot;
     bool m_showTooltip;
     bool m_autoHideEnabled;
+    int m_slideSpeed;
     float m_cornerRadius;
     D2D1_COLOR_F m_themeBgColor;
     D2D1_COLOR_F m_themeBorderColor;
+
+    // Throttling state
+    ULONGLONG m_lastOverlapCheckMs;
+    ULONGLONG m_lastRunningCheckMs;
+    HWND m_lastForegroundHwnd;
+    HWND m_lastDotForegroundHwnd;
 
     // Animation & Interaction state
     bool m_isMouseTracking;
@@ -105,6 +119,13 @@ private:
     float m_targetHideProgress; // Target
     int m_hideGraceFrames;
     bool m_isSlideAnimating;
+
+    // DWM blur-behind (毛玻璃) region cache
+    bool m_blurApplied;
+    int m_blurW;
+    int m_blurTop;
+    int m_blurBottom;
+    int m_blurRadius;
 
     // External Drag & Insertion Preview
     bool m_externalDragActive;
@@ -143,6 +164,8 @@ private:
     ID2D1SolidColorBrush* m_pBrushText;
     ID2D1SolidColorBrush* m_pBrushSmoke;
     ID2D1SolidColorBrush* m_pBrushInsertSlot;
+    ID2D1Bitmap* m_pNoiseBitmap;      // 可平铺磨砂颗粒贴图
+    ID2D1BitmapBrush* m_pBrushNoise;  // 磨砂颗粒叠加画刷
     IDWriteTextFormat* m_pTextFormatTooltip;
 };
 

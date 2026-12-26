@@ -119,8 +119,9 @@ void MemoWidget::OnInit(ID2D1RenderTarget* pRT, IDWriteFactory* pDWrite) {
     }
 }
 
-void MemoWidget::OnUpdate(float deltaTime) {
+bool MemoWidget::OnUpdate(float deltaTime) {
     (void)deltaTime;
+    return false;
 }
 
 void MemoWidget::SetItems(const std::vector<MemoItem>& items) {

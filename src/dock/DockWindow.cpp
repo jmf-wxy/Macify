@@ -2,9 +2,13 @@
 #include "../core/Backdrop.h"
 #include "../settings/AppSettings.h"
 #include <dwmapi.h>
+#include <tlhelp32.h>
 #include <cmath>
 #include <algorithm>
 #include <shellapi.h>
+#include <unordered_set>
+#include <unordered_map>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 
@@ -26,6 +30,43 @@ constexpr UINT_PTR TIMER_SLIDE_ID = 1002;
 constexpr UINT_PTR TIMER_POLL_ID = 1003;
 constexpr float PI = 3.14159265358979323846f;
 
+// 生成可平铺的磨砂颗粒贴图（96px 随机细颗粒）：亮颗粒为极弱白点、暗颗粒为极弱压暗，
+// 叠在 Dock 玻璃底部上形成类似宏观磨砂玻璃的细腻颗粒质感。
+static ID2D1Bitmap* CreateFrostNoiseBitmap(ID2D1RenderTarget* rt) {
+    if (!rt) return nullptr;
+    constexpr UINT N = 96;
+    std::vector<UINT32> px(N * N);
+    uint32_t s = 0x9E3779B9u;
+    auto nextRand = [&s]() {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        return s;
+    };
+    for (UINT i = 0; i < N * N; ++i) {
+        uint32_t r = nextRand();
+        float mag = static_cast<float>(r & 0xFFFFu) / 65535.0f;
+        bool light = ((r >> 16) & 1u) == 0u;
+        float alpha = light ? (0.012f + mag * 0.060f) : (0.010f + mag * 0.065f);
+        UINT a = static_cast<UINT>(alpha * 255.0f + 0.5f);
+        if (a > 255) a = 255;
+        if (light) {
+            UINT v = a; // 白色预乘：RGB = alpha
+            px[i] = (a << 24) | (v << 16) | (v << 8) | v;
+        } else {
+            px[i] = (a << 24); // 黑色预乘：RGB = 0
+        }
+    }
+    D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    ID2D1Bitmap* bmp = nullptr;
+    if (FAILED(rt->CreateBitmap(D2D1::SizeU(N, N), px.data(), N * sizeof(UINT32), &props, &bmp))) {
+        return nullptr;
+    }
+    return bmp;
+}
+
 DockWindow::DockWindow()
     : m_hwnd(nullptr)
     , m_baseSize(58.0f)
@@ -43,9 +84,14 @@ DockWindow::DockWindow()
     , m_showDot(true)
     , m_showTooltip(true)
     , m_autoHideEnabled(false)
+    , m_slideSpeed(1)
     , m_cornerRadius(26.0f)
     , m_themeBgColor(D2D1::ColorF(0.10f, 0.11f, 0.14f, 0.80f))
     , m_themeBorderColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f))
+    , m_lastOverlapCheckMs(0)
+    , m_lastRunningCheckMs(0)
+    , m_lastForegroundHwnd(nullptr)
+    , m_lastDotForegroundHwnd(nullptr)
     , m_onOpenSettings(nullptr)
     , m_isMouseTracking(false)
     , m_isMouseInside(false)
@@ -59,6 +105,11 @@ DockWindow::DockWindow()
     , m_targetHideProgress(0.0f)
     , m_hideGraceFrames(0)
     , m_isSlideAnimating(false)
+    , m_blurApplied(false)
+    , m_blurW(-1)
+    , m_blurTop(-1)
+    , m_blurBottom(-1)
+    , m_blurRadius(-1)
     , m_externalDragActive(false)
     , m_insertIndex(-1)
     , m_insertGap(0.0f)
@@ -75,6 +126,8 @@ DockWindow::DockWindow()
     , m_pBrushText(nullptr)
     , m_pBrushSmoke(nullptr)
     , m_pBrushInsertSlot(nullptr)
+    , m_pNoiseBitmap(nullptr)
+    , m_pBrushNoise(nullptr)
     , m_pTextFormatTooltip(nullptr) {
 }
 
@@ -90,6 +143,8 @@ DockWindow::~DockWindow() {
     m_vanishEffects.clear();
 
     if (m_pTextFormatTooltip) m_pTextFormatTooltip->Release();
+    if (m_pBrushNoise) m_pBrushNoise->Release();
+    if (m_pNoiseBitmap) m_pNoiseBitmap->Release();
     if (m_pBrushInsertSlot) m_pBrushInsertSlot->Release();
     if (m_pBrushSmoke) m_pBrushSmoke->Release();
     if (m_pBrushText) m_pBrushText->Release();
@@ -138,6 +193,7 @@ bool DockWindow::Create() {
 
     // Remove any Windows 11 outer border / frame to keep window 100% borderless & transparent
     Core::RemoveWindowBorder(m_hwnd);
+    DragAcceptFiles(m_hwnd, TRUE);
 
     // Initialize Direct2D
     if (!m_d2d.Initialize(m_hwnd)) return false;
@@ -152,6 +208,14 @@ bool DockWindow::Create() {
         rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f), &m_pBrushText);
         rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.85f), &m_pBrushSmoke);
         rt->CreateSolidColorBrush(D2D1::ColorF(0.28f, 0.60f, 1.0f, 0.22f), &m_pBrushInsertSlot);
+        // 磨砂颗粒：可平铺噪点贴图 + 平铺画刷
+        m_pNoiseBitmap = CreateFrostNoiseBitmap(rt);
+        if (m_pNoiseBitmap) {
+            D2D1_BITMAP_BRUSH_PROPERTIES bbp = D2D1::BitmapBrushProperties(
+                D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+            rt->CreateBitmapBrush(m_pNoiseBitmap, bbp, D2D1::BrushProperties(), &m_pBrushNoise);
+        }
     }
 
     // Create tooltip font
@@ -299,6 +363,23 @@ bool DockWindow::PinAppAtIndex(const std::wstring& name, const std::wstring& pat
     return true;
 }
 
+int DockWindow::ComputeInsertIndex(float localX) const {
+    if (m_items.empty()) return -1;
+    if (localX <= m_items[0]->centerX) {
+        return 0;
+    }
+    if (localX >= m_items.back()->centerX) {
+        return static_cast<int>(m_items.size());
+    }
+    for (size_t i = 0; i < m_items.size() - 1; ++i) {
+        float midX = (m_items[i]->centerX + m_items[i + 1]->centerX) / 2.0f;
+        if (localX < midX) {
+            return static_cast<int>(i + 1);
+        }
+    }
+    return static_cast<int>(m_items.size());
+}
+
 void DockWindow::OnExternalDragMove(int screenX, int screenY) {
     RECT winRect = {};
     GetWindowRect(m_hwnd, &winRect);
@@ -319,21 +400,7 @@ void DockWindow::OnExternalDragMove(int screenX, int screenY) {
     if (isNearBottom && isHorzOver && !m_items.empty()) {
         m_externalDragActive = true;
         float localX = static_cast<float>(screenX - winRect.left);
-
-        if (localX <= m_items[0]->centerX) {
-            m_insertIndex = 0;
-        } else if (localX >= m_items.back()->centerX) {
-            m_insertIndex = static_cast<int>(m_items.size());
-        } else {
-            m_insertIndex = static_cast<int>(m_items.size());
-            for (size_t i = 0; i < m_items.size() - 1; ++i) {
-                float midX = (m_items[i]->centerX + m_items[i + 1]->centerX) / 2.0f;
-                if (localX < midX) {
-                    m_insertIndex = static_cast<int>(i + 1);
-                    break;
-                }
-            }
-        }
+        m_insertIndex = ComputeInsertIndex(localX);
         m_targetInsertGap = m_baseSize + m_padding;
     } else {
         m_externalDragActive = false;
@@ -355,6 +422,71 @@ void DockWindow::OnExternalDragLeave() {
         SetTimer(m_hwnd, TIMER_ANIM_ID, 16, nullptr);
         m_isAnimating = true;
     }
+}
+
+void DockWindow::OnDropFiles(HDROP hDrop) {
+    if (!hDrop) return;
+
+    POINT dropPt = {};
+    bool hasPt = (DragQueryPoint(hDrop, &dropPt) != FALSE);
+
+    bool droppedOnLaunchpad = false;
+    DockItem* launchpadItem = nullptr;
+    if (hasPt) {
+        for (const auto& item : m_items) {
+            if (item->action == ItemAction::ToggleLaunchpad) {
+                launchpadItem = item.get();
+                float halfW = (std::max)(item->currentSize, m_baseSize) / 2.0f + m_padding * 0.5f;
+                if (std::abs(static_cast<float>(dropPt.x) - item->centerX) <= halfW &&
+                    dropPt.y >= item->centerY - halfW && dropPt.y <= m_barHeight) {
+                    droppedOnLaunchpad = true;
+                }
+                break;
+            }
+        }
+    }
+
+    int insertIdx = (!droppedOnLaunchpad && hasPt) ? ComputeInsertIndex(static_cast<float>(dropPt.x)) : -1;
+
+    UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
+    bool addedAny = false;
+    for (UINT i = 0; i < count; ++i) {
+        wchar_t szFile[MAX_PATH] = {};
+        if (DragQueryFileW(hDrop, i, szFile, MAX_PATH) > 0) {
+            std::wstring filePath = szFile;
+            DWORD attr = GetFileAttributesW(filePath.c_str());
+            if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                continue;
+            }
+
+            if (!droppedOnLaunchpad) {
+                size_t lastSlash = filePath.find_last_of(L"\\/");
+                std::wstring fileName = (lastSlash != std::wstring::npos) ? filePath.substr(lastSlash + 1) : filePath;
+                size_t lastDot = fileName.find_last_of(L'.');
+                std::wstring appName = (lastDot != std::wstring::npos) ? fileName.substr(0, lastDot) : fileName;
+
+                if (PinAppAtIndex(appName, filePath, insertIdx) && insertIdx >= 0) {
+                    insertIdx++;
+                }
+            }
+
+            if (m_onDropFiles) {
+                m_onDropFiles(filePath);
+            }
+            addedAny = true;
+        }
+    }
+
+    if (droppedOnLaunchpad && addedAny && launchpadItem) {
+        launchpadItem->currentSize = m_baseSize * 1.25f;
+        launchpadItem->targetSize = m_baseSize;
+        if (!m_isAnimating) {
+            SetTimer(m_hwnd, TIMER_ANIM_ID, 16, nullptr);
+            m_isAnimating = true;
+        }
+    }
+
+    DragFinish(hDrop);
 }
 
 void DockWindow::TriggerVanishEffect(int itemIndex) {
@@ -734,6 +866,8 @@ void DockWindow::OnRButtonUp(int x, int y) {
             AppendMenuW(hMenu, MF_STRING, 1001, openText.c_str());
 
             if (item->action == ItemAction::LaunchApp) {
+                AppendMenuW(hMenu, MF_STRING, 1004, L"新开实例");
+                AppendMenuW(hMenu, MF_STRING, 1005, L"打开文件所在位置");
                 AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(hMenu, MF_STRING, 1002, L"从程序坞中移除");
             } else if (item->action == ItemAction::RecycleBin) {
@@ -782,7 +916,7 @@ void DockWindow::OnRButtonUp(int x, int y) {
 
         if (cmd == 1001) {
             if (item->action == ItemAction::LaunchApp) {
-                ShellExecuteW(nullptr, L"open", item->targetPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                ActivateOrLaunchApp(item->targetPath, false);
             } else if (item->action == ItemAction::ToggleLaunchpad && m_onToggleLaunchpad) {
                 m_onToggleLaunchpad();
             } else if (item->action == ItemAction::OpenSettings) {
@@ -803,6 +937,13 @@ void DockWindow::OnRButtonUp(int x, int y) {
                 item->ReloadIcon(m_d2d.GetWICFactory(), m_d2d.GetRenderTarget());
                 InvalidateRect(m_hwnd, nullptr, FALSE);
             }
+        } else if (cmd == 1004 && item->action == ItemAction::LaunchApp) {
+            ActivateOrLaunchApp(item->targetPath, true);
+        } else if (cmd == 1005 && item->action == ItemAction::LaunchApp) {
+            std::wstring resolved = DockItem::ResolvePath(item->targetPath);
+            if (resolved.empty()) resolved = item->targetPath;
+            std::wstring param = L"/select,\"" + resolved + L"\"";
+            ShellExecuteW(nullptr, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
         } else if (cmd == 1010) {
             PerformShutdown();
         } else if (cmd == 1011) {
@@ -871,7 +1012,27 @@ void DockWindow::UpdateLayout() {
     }
     m_barWidth = totalItemWidth + (m_items.size() - 1) * m_padding + m_endPadding * 2.0f + m_insertGap;
 
+    UpdateBlurRegion();
     UpdateLayoutPosition();
+}
+
+void DockWindow::UpdateBlurRegion() {
+    if (!m_hwnd) return;
+    const int barW = static_cast<int>(std::lround(m_barWidth));
+    const int barBottom = static_cast<int>(std::lround(m_barHeight - 6.0f));
+    const int barTop = static_cast<int>(std::lround(m_barHeight - 6.0f - m_barVisualHeight));
+    // 底座两端固定为 50% 圆角：半径 = 底座高度的一半，形成完整胶囊形。
+    const int radius = static_cast<int>(std::lround(m_barVisualHeight * 0.5f));
+    if (m_blurApplied && barW == m_blurW && barTop == m_blurTop && barBottom == m_blurBottom && radius == m_blurRadius) {
+        return; // 几何未变，避免重复调用 DWM
+    }
+    m_blurApplied = true;
+    m_blurW = barW;
+    m_blurTop = barTop;
+    m_blurBottom = barBottom;
+    m_blurRadius = radius;
+    // 仅对 Dock 底座圆角条开启毛玻璃模糊，不覆盖上方悬停放大图标区域
+    Core::EnableRoundedBlurBehind(m_hwnd, 0, barTop, barW, barBottom, radius);
 }
 
 void DockWindow::UpdateLayoutPosition() {
@@ -968,7 +1129,8 @@ static BOOL CALLBACK EnumOverlapProc(HWND hwnd, LPARAM lParam) {
     if (wcscmp(cls, L"MinimalMacDockWindow") == 0 || 
         wcscmp(cls, L"MinimalMacDrawerWindow") == 0 || 
         wcscmp(cls, L"MinimalDesktopWidgetHost") == 0 ||
-        wcscmp(cls, L"MinimalMacSettingsWindow") == 0) {
+        wcscmp(cls, L"MacDesktopSettingsWindow") == 0 ||
+        wcscmp(cls, L"MacifyOnboardingWindow") == 0) {
         return TRUE;
     }
 
@@ -1047,7 +1209,7 @@ bool DockWindow::CheckOverlap() {
 }
 
 void DockWindow::ApplySettings(float baseSize, float maxSize, float spread, float bottomMargin, 
-                               float barVisualHeight, float bgOpacity, bool showDot, bool showTooltip, bool autoHide) {
+                               float barVisualHeight, float bgOpacity, bool showDot, bool showTooltip, bool autoHide, int slideSpeed) {
     m_baseSize = baseSize;
     m_maxSize = maxSize;
     m_spread = spread;
@@ -1057,9 +1219,13 @@ void DockWindow::ApplySettings(float baseSize, float maxSize, float spread, floa
     m_showDot = showDot;
     m_showTooltip = showTooltip;
     m_autoHideEnabled = autoHide;
+    m_slideSpeed = slideSpeed;
+
+    UpdateBlurRegion();
 
     if (m_pBrushBg) {
-        m_pBrushBg->SetColor(D2D1::ColorF(m_themeBgColor.r, m_themeBgColor.g, m_themeBgColor.b, m_bgOpacity));
+        // 使用主题调色板给定的 alpha（主题可单独控制底座通透度；如冰晶玻璃更透明）
+        m_pBrushBg->SetColor(D2D1::ColorF(m_themeBgColor.r, m_themeBgColor.g, m_themeBgColor.b, m_themeBgColor.a));
     }
 
     for (auto& item : m_items) {
@@ -1078,8 +1244,10 @@ void DockWindow::ApplyTheme(D2D1_COLOR_F bg, D2D1_COLOR_F border, float cornerRa
     m_themeBorderColor = border;
     m_cornerRadius = cornerRadius;
 
+    UpdateBlurRegion();
+
     if (m_pBrushBg) {
-        m_pBrushBg->SetColor(D2D1::ColorF(bg.r, bg.g, bg.b, m_bgOpacity));
+        m_pBrushBg->SetColor(D2D1::ColorF(bg.r, bg.g, bg.b, bg.a));
     }
     if (m_pBrushBorder) {
         m_pBrushBorder->SetColor(border);
@@ -1103,7 +1271,15 @@ void DockWindow::UpdateAutoHide() {
         return;
     }
 
-    m_isOverlapped = CheckOverlap();
+    ULONGLONG now = GetTickCount64();
+    HWND fg = GetForegroundWindow();
+    bool fgChanged = (fg != m_lastForegroundHwnd);
+
+    if (fgChanged || now - m_lastOverlapCheckMs >= 250) {
+        m_lastForegroundHwnd = fg;
+        m_lastOverlapCheckMs = now;
+        m_isOverlapped = CheckOverlap();
+    }
 
     POINT pt;
     GetCursorPos(&pt);
@@ -1133,14 +1309,17 @@ void DockWindow::UpdateAutoHide() {
     // within the dock's horizontal span.
     // If the Windows taskbar is visible at the bottom (pt.y >= baselineY), the user is interacting with the Windows taskbar!
     // Never trigger Dock reveal from inside the Windows taskbar.
+    // 底部唤出触发带高度(px):只有鼠标进入这条紧贴屏幕/工作区底边的窄带时才滑出 Dock。
+    // 数值越小越"贴底",越不会在鼠标尚未到达底部时误触发。
+    constexpr int REVEAL_TRIGGER_HEIGHT = 4;
     bool isTriggerActive = false;
     if (isHorizontallyOverDock) {
         if (isTaskbarAtBottom) {
-            // Taskbar is at bottom: trigger is right at the junction above taskbar (baselineY - 6 to baselineY)
-            isTriggerActive = (pt.y >= baselineY - 6 && pt.y < baselineY);
+            // 任务栏在底部:触发带位于任务栏上边缘正上方
+            isTriggerActive = (pt.y >= baselineY - REVEAL_TRIGGER_HEIGHT && pt.y < baselineY);
         } else {
-            // Taskbar is hidden: trigger is bottom edge of screen
-            isTriggerActive = (pt.y >= screenHeight - 6);
+            // 任务栏隐藏:触发带位于屏幕底边
+            isTriggerActive = (pt.y >= screenHeight - REVEAL_TRIGGER_HEIGHT);
         }
     }
 
@@ -1175,9 +1354,10 @@ void DockWindow::UpdateAutoHide() {
             }
         } else {
             // Dock is currently retreating or hidden (m_targetHideProgress == 1.0f):
-            // IMPORTANT Anti-Flicker: Only reveal if user explicitly triggered reveal or intentionally moved into resting dock.
-            // A retreating window sweeping over the mouse will NOT re-trigger reveal!
-            if (isTriggerActive || isMouseInRestingDock) {
+            // 只在鼠标真正进入底部窄触发带时才唤出 Dock。
+            // 不再用整个 resting dock 矩形(约 150px 高)触发——那会导致鼠标
+            // "还没到底部"就弹出 Dock。回退动画扫过鼠标也不会误触发。
+            if (isTriggerActive) {
                 m_targetHideProgress = 0.0f;
                 m_hideGraceFrames = 12;
             }
@@ -1193,10 +1373,14 @@ void DockWindow::UpdateAutoHide() {
 }
 
 void DockWindow::AnimateSlide() {
+    float speedFactor = 0.22f;
+    if (m_slideSpeed == 0) speedFactor = 0.42f;
+    else if (m_slideSpeed == 2) speedFactor = 0.12f;
+
     float diff = m_targetHideProgress - m_hideProgress;
     if (std::abs(diff) > 0.005f) {
         // Silky smooth ease-out interpolation
-        m_hideProgress += diff * 0.22f;
+        m_hideProgress += diff * speedFactor;
     } else {
         m_hideProgress = m_targetHideProgress;
     }
@@ -1209,6 +1393,348 @@ void DockWindow::AnimateSlide() {
     }
 }
 
+static std::wstring GetLowerResolvedPath(DockItem& item) {
+    if (!item.cachedResolvedLower.empty()) return item.cachedResolvedLower;
+    if (item.targetPath.empty()) return L"";
+    std::wstring resolved = DockItem::ResolvePath(item.targetPath);
+    if (resolved.empty()) resolved = item.targetPath;
+    std::transform(resolved.begin(), resolved.end(), resolved.begin(), ::towlower);
+    item.cachedResolvedLower = resolved;
+    return item.cachedResolvedLower;
+}
+
+static std::wstring ExtractLowerExeName(const std::wstring& path) {
+    if (path.empty()) return L"";
+    std::wstring resolved = DockItem::ResolvePath(path);
+    if (resolved.empty()) resolved = path;
+    size_t slash = resolved.find_last_of(L"\\/");
+    std::wstring fname = (slash != std::wstring::npos) ? resolved.substr(slash + 1) : resolved;
+    std::transform(fname.begin(), fname.end(), fname.begin(), ::towlower);
+    return fname;
+}
+
+struct RunningWinScanCtx {
+    std::unordered_set<std::wstring> fullPaths;
+    std::unordered_set<std::wstring> exeNames;
+    std::vector<DWORD> pids;   // 供延后查询完整路径（exe 名匹配不上时才查）
+    bool hasExplorerWindow = false;
+};
+
+static BOOL CALLBACK EnumRunningWindowsProc(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<RunningWinScanCtx*>(lParam);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+
+    LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & WS_EX_TOOLWINDOW) && !(exStyle & WS_EX_APPWINDOW)) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr && !(exStyle & WS_EX_APPWINDOW)) return TRUE;
+
+    int cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+        return TRUE;
+    }
+
+    RECT rc = {};
+    if (!GetWindowRect(hwnd, &rc) || (rc.right - rc.left) <= 0 || (rc.bottom - rc.top) <= 0) {
+        return TRUE;
+    }
+
+    wchar_t cls[64] = {};
+    GetClassNameW(hwnd, cls, 63);
+    if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
+        wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
+        return TRUE;
+    }
+    if (wcscmp(cls, L"CabinetWClass") == 0 || wcscmp(cls, L"ExploreWClass") == 0) {
+        ctx->hasExplorerWindow = true;
+    }
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid) return TRUE;
+
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (hProc) {
+        wchar_t procPath[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(hProc, 0, procPath, &size)) {
+            std::wstring p = procPath;
+            std::transform(p.begin(), p.end(), p.begin(), ::towlower);
+            ctx->fullPaths.insert(p);
+            size_t slash = p.find_last_of(L"\\/");
+            std::wstring exe = (slash != std::wstring::npos) ? p.substr(slash + 1) : p;
+            ctx->exeNames.insert(std::move(exe));
+        }
+        CloseHandle(hProc);
+    }
+    return TRUE;
+}
+
+// 进程快照：只收集 exe 名与 PID（轻量，通常 <1ms）。
+// 不依赖"可见窗口"，托盘后台运行、窗口被过滤、启动器拉起的子进程都能覆盖。
+static void CollectProcessSnapshot(RunningWinScanCtx& ctx) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            std::wstring exe = pe.szExeFile;
+            if (exe.empty()) continue;
+            std::transform(exe.begin(), exe.end(), exe.begin(), ::towlower);
+            ctx.exeNames.insert(exe);
+            if (pe.th32ProcessID > 4) ctx.pids.push_back(pe.th32ProcessID);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+}
+
+// 按需查询完整路径（较慢，约 10ms）：只在 exe 名匹配不上、需要目录前缀兜底时调用。
+// 用 PID→路径 缓存，稳态下只需为新增 PID 调 OpenProcess，几乎无开销。
+static void CollectProcessFullPaths(RunningWinScanCtx& ctx) {
+    static std::unordered_map<DWORD, std::wstring> s_pidPathCache;
+    std::unordered_set<DWORD> currentPids(ctx.pids.begin(), ctx.pids.end());
+    for (auto it = s_pidPathCache.begin(); it != s_pidPathCache.end(); ) {
+        if (!currentPids.count(it->first)) it = s_pidPathCache.erase(it);
+        else ++it;
+    }
+    for (DWORD pid : ctx.pids) {
+        auto it = s_pidPathCache.find(pid);
+        if (it != s_pidPathCache.end()) {
+            if (!it->second.empty()) ctx.fullPaths.insert(it->second);
+            continue;
+        }
+        std::wstring path;
+        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (hProc) {
+            wchar_t procPath[MAX_PATH] = {};
+            DWORD size = MAX_PATH;
+            if (QueryFullProcessImageNameW(hProc, 0, procPath, &size)) {
+                path = procPath;
+                std::transform(path.begin(), path.end(), path.begin(), ::towlower);
+            }
+            CloseHandle(hProc);
+        }
+        s_pidPathCache.emplace(pid, path);
+        if (!path.empty()) ctx.fullPaths.insert(path);
+    }
+}
+
+// 判断目录是否足够"专属"，可用于按安装目录前缀匹配启动器拉起的子进程。
+// 排除盘符根、Program Files、Windows、用户目录等宽泛目录，避免误点亮。
+static bool IsSpecificAppDir(const std::wstring& dirLower) {
+    if (dirLower.size() < 3) return false;
+    std::vector<std::wstring> comps;
+    size_t start = 0;
+    while (start <= dirLower.size()) {
+        size_t pos = dirLower.find(L'\\', start);
+        std::wstring comp = (pos == std::wstring::npos) ? dirLower.substr(start) : dirLower.substr(start, pos - start);
+        if (!comp.empty()) comps.push_back(comp);
+        if (pos == std::wstring::npos) break;
+        start = pos + 1;
+    }
+    if (comps.size() <= 1) return false; // 盘符根
+    if (comps[0].size() != 2 || comps[0][1] != L':') return false; // UNC 等保守跳过
+    if (comps.size() == 2) {
+        const std::wstring& c = comps[1];
+        if (c == L"windows" || c == L"program files" || c == L"program files (x86)" ||
+            c == L"programdata" || c == L"users" || c == L"temp") return false;
+    }
+    if (comps.size() == 3 && comps[1] == L"users") return false; // 用户主目录
+    if (comps.size() == 4 && comps[1] == L"users" &&
+        (comps[3] == L"desktop" || comps[3] == L"documents" || comps[3] == L"downloads")) return false;
+    return true;
+}
+
+void DockWindow::UpdateRunningStates() {
+    RunningWinScanCtx ctx;
+    EnumWindows(EnumRunningWindowsProc, reinterpret_cast<LPARAM>(&ctx));
+    CollectProcessSnapshot(ctx); // 轻量：只取 exe 名 + PID
+
+    bool changed = false;
+    std::vector<DockItem*> pendingDir;
+
+    // 统计 Dock 中每个 exe 名出现的次数：多个图标解析出同名 exe（如鹰角启动器与
+    // 蓝色星原都指向通用 launcher.exe）时，不能靠 exe 名判定运行状态，否则会串状态。
+    std::unordered_map<std::wstring, int> exeNameCount;
+    for (auto& item : m_items) {
+        if (item->action != ItemAction::LaunchApp || item->targetPath.empty()) continue;
+        std::wstring resolved = GetLowerResolvedPath(*item);
+        size_t slash = resolved.find_last_of(L"\\/");
+        std::wstring exe = (slash != std::wstring::npos) ? resolved.substr(slash + 1) : resolved;
+        ++exeNameCount[exe];
+    }
+
+    // 第一轮（快速）：按完整路径 / 唯一 exe 名 / explorer 窗口直接判定
+    for (auto& item : m_items) {
+        bool running = false;
+        if (item->action == ItemAction::LaunchApp && !item->targetPath.empty()) {
+            std::wstring resolved = GetLowerResolvedPath(*item);
+            size_t slash = resolved.find_last_of(L"\\/");
+            std::wstring exe = (slash != std::wstring::npos) ? resolved.substr(slash + 1) : resolved;
+
+            if (exe == L"explorer.exe") {
+                running = ctx.hasExplorerWindow;
+            } else if (!resolved.empty() && resolved.length() > 4 && resolved.substr(resolved.length() - 4) == L".exe") {
+                bool byFullPath = (ctx.fullPaths.find(resolved) != ctx.fullPaths.end());
+                // 仅当该 exe 名在 Dock 中唯一时才允许按名匹配，避免同名 exe 共用运行状态
+                bool byUniqueName = (exeNameCount[exe] == 1) &&
+                                    (ctx.exeNames.find(exe) != ctx.exeNames.end());
+                running = byFullPath || byUniqueName;
+                if (!running && slash != std::wstring::npos) {
+                    std::wstring dir = resolved.substr(0, slash);
+                    if (IsSpecificAppDir(dir)) pendingDir.push_back(item.get());
+                }
+            }
+        }
+        if (item->isRunning != running) {
+            item->isRunning = running;
+            changed = true;
+        }
+    }
+
+    // 第二轮（仅在需要目录兜底时）：查询完整路径，匹配专属安装目录前缀。
+    // 启动器类应用的快捷方式目标（etalien_launcher.exe / 通用 launcher.exe）与
+    // 实际运行进程（etalien.exe 等）exe 名不同，但都在同一安装目录下。
+    if (!pendingDir.empty()) {
+        CollectProcessFullPaths(ctx);
+        for (DockItem* it : pendingDir) {
+            std::wstring resolved = GetLowerResolvedPath(*it);
+            size_t slash = resolved.find_last_of(L"\\/");
+            if (slash == std::wstring::npos) continue;
+            std::wstring dir = resolved.substr(0, slash);
+            std::wstring prefix = dir + L"\\";
+            bool running = (ctx.fullPaths.find(resolved) != ctx.fullPaths.end());
+            if (!running) {
+                for (const auto& p : ctx.fullPaths) {
+                    if (p.compare(0, prefix.size(), prefix) == 0) {
+                        running = true;
+                        break;
+                    }
+                }
+            }
+            if (it->isRunning != running) {
+                it->isRunning = running;
+                changed = true;
+            }
+        }
+    }
+
+    if (changed && m_hwnd) {
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
+}
+
+// 健壮地把目标窗口切到前台。
+// Dock 是 WS_EX_NOACTIVATE 的无焦点工具窗口，Windows 的前台锁定机制会静默拒绝
+// 此类进程调用 SetForegroundWindow，导致点击已运行程序"没反应"。
+// 通过临时把本线程附加到当前前台窗口所在线程的输入队列来合法取得前台设置权限。
+static void BringWindowToFrontRobust(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+
+    HWND fg = GetForegroundWindow();
+    DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    DWORD curThread = GetCurrentThreadId();
+    bool attached = false;
+    if (fgThread && fgThread != curThread) {
+        attached = (AttachThreadInput(curThread, fgThread, TRUE) != FALSE);
+    }
+    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    SetActiveWindow(hwnd);
+    if (attached) {
+        AttachThreadInput(curThread, fgThread, FALSE);
+    }
+}
+
+struct FindAppWinCtx {
+    std::wstring targetFullLower;
+    std::wstring targetExeLower;
+    bool matchFull = false;
+    HWND foundHwnd = nullptr;
+};
+
+static BOOL CALLBACK EnumAppWindowProc(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<FindAppWinCtx*>(lParam);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & WS_EX_TOOLWINDOW) && !(exStyle & WS_EX_APPWINDOW)) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr && !(exStyle & WS_EX_APPWINDOW)) return TRUE;
+
+    int cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+        return TRUE;
+    }
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid) return TRUE;
+
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (hProc) {
+        wchar_t procPath[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(hProc, 0, procPath, &size)) {
+            std::wstring p = procPath;
+            std::transform(p.begin(), p.end(), p.begin(), ::towlower);
+            bool matched = false;
+            if (ctx->matchFull) {
+                matched = (p == ctx->targetFullLower);
+            } else {
+                size_t slash = p.find_last_of(L"\\/");
+                std::wstring exe = (slash != std::wstring::npos) ? p.substr(slash + 1) : p;
+                matched = (exe == ctx->targetExeLower);
+            }
+            if (matched) {
+                ctx->foundHwnd = hwnd;
+                CloseHandle(hProc);
+                return FALSE;
+            }
+        }
+        CloseHandle(hProc);
+    }
+    return TRUE;
+}
+
+void DockWindow::ActivateOrLaunchApp(const std::wstring& targetPath, bool forceNewInstance) {
+    if (targetPath.empty()) return;
+
+    std::wstring resolved = DockItem::ResolvePath(targetPath);
+    if (resolved.empty()) resolved = targetPath;
+
+    // 1) 优先激活已运行的实例（shift 强制新开时跳过）
+    if (!forceNewInstance) {
+        std::wstring lower = resolved;
+        std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
+        size_t slash = lower.find_last_of(L"\\/");
+        std::wstring exe = (slash != std::wstring::npos) ? lower.substr(slash + 1) : lower;
+
+        if (!exe.empty() && exe.length() > 4 && exe.substr(exe.length() - 4) == L".exe" && exe != L"explorer.exe") {
+            FindAppWinCtx ctx;
+            ctx.targetFullLower = lower;
+            ctx.targetExeLower = exe;
+            ctx.matchFull = (slash != std::wstring::npos);
+            EnumWindows(EnumAppWindowProc, reinterpret_cast<LPARAM>(&ctx));
+            if (ctx.foundHwnd) {
+                BringWindowToFrontRobust(ctx.foundHwnd);
+                return;
+            }
+        }
+    }
+
+    // 2) 未找到已运行窗口则启动。
+    // 优先用原始 .lnk（保留工作目录/参数/提权信息）；失败再用解析出的真实 exe；最后尝试提权。
+    HINSTANCE hInst = ShellExecuteW(nullptr, L"open", targetPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(hInst) <= 32 && !resolved.empty() && resolved != targetPath) {
+        hInst = ShellExecuteW(nullptr, L"open", resolved.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    if (reinterpret_cast<INT_PTR>(hInst) <= 32) {
+        // 多数游戏启动器需要管理员权限：尝试 runas 提权启动
+        hInst = ShellExecuteW(nullptr, L"runas", targetPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
+
 void DockWindow::OnMouseMove(int x, int y) {
     if (m_isContextMenuOpen) {
         return;
@@ -1218,7 +1744,8 @@ void DockWindow::OnMouseMove(int x, int y) {
     if (m_dragItemIndex >= 0 && m_dragItemIndex < static_cast<int>(m_items.size())) {
         int dx = x - m_dragStartPos.x;
         int dy = y - m_dragStartPos.y;
-        if (!m_isDraggingItem && (dx * dx + dy * dy) > 25) { // 5px drag activation threshold
+        // 提高拖拽激活阈值到 10px，避免点击时轻微手抖被误判为拖拽（会吞掉启动点击）
+        if (!m_isDraggingItem && (dx * dx + dy * dy) > 100) {
             m_isDraggingItem = true;
         }
 
@@ -1305,13 +1832,31 @@ void DockWindow::OnMouseLeave() {
 
 void DockWindow::AnimateStep() {
     bool hasDelta = false;
+    bool sizeChanged = false;
     for (auto& item : m_items) {
         float diff = item->targetSize - item->currentSize;
         if (std::abs(diff) > 0.35f) {
             item->currentSize += diff * 0.35f;
             hasDelta = true;
+            sizeChanged = true;
         } else {
             item->currentSize = item->targetSize;
+        }
+    }
+
+    // 图标从底部向上放大，几何中心随 currentSize 上移；必须每帧同步 centerX/centerY，
+    // 否则鼠标命中区域停留在放大前的位置，点放大后的图标上半部分会"没反应/打不开"。
+    if (sizeChanged) {
+        float cx = m_endPadding;
+        float barBottom = m_barHeight - 6.0f;
+        float iconBaseline = barBottom - (m_barVisualHeight - m_baseSize) / 2.0f;
+        for (size_t i = 0; i < m_items.size(); ++i) {
+            if (m_insertIndex >= 0 && static_cast<int>(i) == m_insertIndex && m_insertGap > 0.0f) {
+                cx += m_insertGap;
+            }
+            m_items[i]->centerX = cx + m_items[i]->currentSize / 2.0f;
+            m_items[i]->centerY = iconBaseline - m_items[i]->currentSize / 2.0f;
+            cx += m_items[i]->currentSize + m_padding;
         }
     }
 
@@ -1347,12 +1892,18 @@ void DockWindow::AnimateStep() {
     for (const auto& item : m_items) {
         totalItemWidth += item->currentSize;
     }
-    m_barWidth = totalItemWidth + (m_items.size() - 1) * m_padding + m_endPadding * 2.0f + m_insertGap;
+    float newBarWidth = totalItemWidth + (m_items.size() - 1) * m_padding + m_endPadding * 2.0f + m_insertGap;
+    bool widthChanged = std::abs(newBarWidth - m_barWidth) > 0.25f;
+    if (widthChanged) {
+        m_barWidth = newBarWidth;
+        UpdateLayoutPosition();
+    }
 
-    UpdateLayoutPosition();
-    Render();
+    if (hasDelta || widthChanged || m_isDraggingItem || !m_vanishEffects.empty()) {
+        Render();
+    }
 
-    if (!hasDelta && !m_isMouseInside && !m_externalDragActive && m_vanishEffects.empty() && !m_isDraggingItem) {
+    if (!hasDelta && !m_externalDragActive && m_vanishEffects.empty() && !m_isDraggingItem) {
         KillTimer(m_hwnd, TIMER_ANIM_ID);
         m_isAnimating = false;
     }
@@ -1378,7 +1929,13 @@ void DockWindow::OnLButtonUp(int x, int y) {
         ReleaseCapture();
     }
 
-    if (m_isDraggingItem && m_dragItemIndex >= 0 && m_dragItemIndex < static_cast<int>(m_items.size())) {
+    // 抬起时再次复核位移：即便过程中被误判为拖拽，只要最终位移很小（视作一次点击），
+    // 就按点击处理，避免"点图标没反应/打不开应用"。
+    int upDx = x - m_dragStartPos.x;
+    int upDy = y - m_dragStartPos.y;
+    bool realDrag = (upDx * upDx + upDy * upDy) > 100;
+
+    if (m_isDraggingItem && realDrag && m_dragItemIndex >= 0 && m_dragItemIndex < static_cast<int>(m_items.size())) {
         if (m_isDragItemOutOfDock) {
             // Dragged out onto desktop: remove with smoke poof effect!
             if (m_items[m_dragItemIndex]->action != ItemAction::ToggleLaunchpad) {
@@ -1405,7 +1962,10 @@ void DockWindow::OnLButtonUp(int x, int y) {
             std::abs(static_cast<float>(y) - item->centerY) < item->currentSize / 2.0f) {
             
             if (item->action == ItemAction::LaunchApp) {
-                ShellExecuteW(nullptr, L"open", item->targetPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                bool shiftHeld = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                ActivateOrLaunchApp(item->targetPath, shiftHeld);
+                // 点击后立刻触发一次运行状态检测，让指示点尽快出现
+                m_lastRunningCheckMs = 0;
             } else if (item->action == ItemAction::ToggleLaunchpad) {
                 if (m_onToggleLaunchpad) {
                     m_onToggleLaunchpad();
@@ -1437,13 +1997,20 @@ void DockWindow::Render() {
     float barBottom = m_barHeight - 6.0f;
     float barTop = barBottom - m_barVisualHeight;
 
+    // 两端 50% 圆角：半径取底座高度的一半，左右两端成为完整半圆（胶囊形）。
+    const float capsuleRadius = (barBottom - barTop) * 0.5f;
     D2D1_ROUNDED_RECT roundedBar = D2D1::RoundedRect(
         D2D1::RectF(0.0f, barTop, m_barWidth, barBottom),
-        m_cornerRadius,
-        m_cornerRadius
+        capsuleRadius,
+        capsuleRadius
     );
 
     rt->FillRoundedRectangle(roundedBar, m_pBrushBg);
+    // 叠加磨砂颗粒（仅底座圆角条内部），形成毛玻璃磨砂质感。
+    // 液态玻璃主题不填充任何底色（alpha = 0），此时也不叠加颗粒，保持完全无底色。
+    if (m_pBrushNoise && m_themeBgColor.a > 0.01f) {
+        rt->FillRoundedRectangle(roundedBar, m_pBrushNoise);
+    }
     rt->DrawRoundedRectangle(roundedBar, m_pBrushBorder, 1.2f);
 
     float iconBaseline = barBottom - (m_barVisualHeight - m_baseSize) / 2.0f;
@@ -1668,12 +2235,29 @@ LRESULT DockWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         OnRButtonUp(LOWORD(lParam), HIWORD(lParam));
         return 0;
 
+    case WM_DROPFILES:
+        OnDropFiles(reinterpret_cast<HDROP>(wParam));
+        return 0;
+
     case WM_TIMER:
         if (wParam == TIMER_ANIM_ID) {
             AnimateStep();
         } else if (wParam == TIMER_SLIDE_ID) {
             AnimateSlide();
         } else if (wParam == TIMER_POLL_ID) {
+            // 运行指示点检测独立于"自动隐藏"开关：无论是否开启自动隐藏都要更新。
+            // 前台窗口变化（打开/切换/关闭应用）时立即刷新，否则每 120ms 轻量轮询一次，
+            // 让指示点出现/消失都接近即时。
+            if (m_showDot) {
+                ULONGLONG now = GetTickCount64();
+                HWND fg = GetForegroundWindow();
+                bool fgChanged = (fg != m_lastDotForegroundHwnd);
+                if (fgChanged || now - m_lastRunningCheckMs >= 120) {
+                    m_lastDotForegroundHwnd = fg;
+                    m_lastRunningCheckMs = now;
+                    UpdateRunningStates();
+                }
+            }
             UpdateAutoHide();
         }
         return 0;

@@ -4,6 +4,14 @@
 #include "SysMonitorWidget.h"
 #include "CalendarWidget.h"
 #include "MemoWidget.h"
+#include "MusicWidget.h"
+#include "CountdownWidget.h"
+#include "WeatherWidget.h"
+#include "PomodoroWidget.h"
+#include "AlmanacWidget.h"
+#include "SpectrumWidget.h"
+#include "NotesWidget.h"
+#include "MomentsWidget.h"
 #include "../core/Backdrop.h"
 #include <algorithm>
 #include <cmath>
@@ -94,6 +102,9 @@ void WidgetHostWindow::Show(bool show) {
         ShowWindow(m_hwnd, show ? SW_SHOWNOACTIVATE : SW_HIDE);
         SetWindowPos(m_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if (show) {
+            // Pull widgets that were saved on a monitor/resolution that no longer
+            // exists back into the visible work area before showing them.
+            ClampWidgetsToScreen();
             UpdateWindowRegion();
         }
         UpdateWindow(m_hwnd);
@@ -132,6 +143,9 @@ IWidget* WidgetHostWindow::FindWidget(const std::wstring& id) {
 void WidgetHostWindow::ApplySettings(bool clockEnabled, bool is24Hour, bool showSeconds, bool showDate,
                                     bool diskEnabled, float diskInterval,
                                     bool sysMonEnabled, bool calendarEnabled, bool memoEnabled,
+                                    bool musicEnabled, bool countdownEnabled, bool weatherEnabled,
+                                    bool pomodoroEnabled, bool almanacEnabled, bool spectrumEnabled,
+                                    bool notesEnabled, bool momentsEnabled,
                                     bool lockPosition) {
     m_lockPosition = lockPosition;
 
@@ -156,6 +170,22 @@ void WidgetHostWindow::ApplySettings(bool clockEnabled, bool is24Hour, bool show
             w->SetEnabled(calendarEnabled);
         } else if (id == L"widget_memo") {
             w->SetEnabled(memoEnabled);
+        } else if (id == L"widget_music") {
+            w->SetEnabled(musicEnabled);
+        } else if (id == L"widget_countdown") {
+            w->SetEnabled(countdownEnabled);
+        } else if (id == L"widget_weather") {
+            w->SetEnabled(weatherEnabled);
+        } else if (id == L"widget_pomodoro") {
+            w->SetEnabled(pomodoroEnabled);
+        } else if (id == L"widget_almanac") {
+            w->SetEnabled(almanacEnabled);
+        } else if (id == L"widget_spectrum") {
+            w->SetEnabled(spectrumEnabled);
+        } else if (id == L"widget_notes") {
+            w->SetEnabled(notesEnabled);
+        } else if (id == L"widget_moments") {
+            w->SetEnabled(momentsEnabled);
         }
     }
 
@@ -176,12 +206,17 @@ void WidgetHostWindow::ApplyTheme(D2D1_COLOR_F bg, D2D1_COLOR_F border, D2D1_COL
 }
 
 void WidgetHostWindow::OnTimer() {
+    bool needsRender = false;
     for (auto& w : m_widgets) {
         if (w->IsEnabled()) {
-            w->OnUpdate(1.0f);
+            if (w->OnUpdate(1.0f)) {
+                needsRender = true;
+            }
         }
     }
-    Render();
+    if (needsRender) {
+        Render();
+    }
 }
 
 void WidgetHostWindow::Render() {
@@ -248,6 +283,12 @@ LRESULT WidgetHostWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) 
         if (LOWORD(wParam) != WA_INACTIVE) {
             SetWindowPos(m_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+        return 0;
+    }
+
+    case WM_DISPLAYCHANGE: {
+        // Resolution / monitor layout changed: keep every widget on screen.
+        ClampWidgetsToScreen();
         return 0;
     }
 
@@ -572,6 +613,51 @@ void WidgetHostWindow::ApplyMagneticSnapping(IWidget* activeWidget, float& x, fl
 
     if (snappedX) x = snapX;
     if (snappedY) y = snapY;
+
+    // Soft grid: axes that are not locked to a neighbour settle on an 8px grid,
+    // so dragged widgets line up neatly instead of landing on odd coordinates.
+    constexpr float MOVE_GRID = 8.0f;
+    if (!snappedX) x = std::round(x / MOVE_GRID) * MOVE_GRID;
+    if (!snappedY) y = std::round(y / MOVE_GRID) * MOVE_GRID;
+}
+
+void WidgetHostWindow::ClampWidgetsToScreen() {
+    if (!m_hwnd) return;
+    HMONITOR hMon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {};
+    mi.cbSize = sizeof(mi);
+    RECT wa = {};
+    if (hMon && GetMonitorInfoW(hMon, &mi)) {
+        wa = mi.rcWork;
+    } else {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    }
+
+    bool changedAny = false;
+    for (auto& w : m_widgets) {
+        if (!w || !w->IsEnabled()) continue;
+        D2D1_RECT_F b = w->GetBounds();
+        float ww = b.right - b.left;
+        float wh = b.bottom - b.top;
+        float minX = static_cast<float>(wa.left);
+        float minY = static_cast<float>(wa.top);
+        float maxX = static_cast<float>(wa.right) - ww;
+        float maxY = static_cast<float>(wa.bottom) - wh;
+        if (maxX < minX) maxX = minX;
+        if (maxY < minY) maxY = minY;
+
+        float nx = std::clamp(b.left, minX, maxX);
+        float ny = std::clamp(b.top, minY, maxY);
+        if (std::abs(nx - b.left) > 0.5f || std::abs(ny - b.top) > 0.5f) {
+            w->SetPosition(nx, ny);
+            if (m_onBoundsChanged) m_onBoundsChanged(w->GetId(), nx, ny, ww, wh);
+            changedAny = true;
+        }
+    }
+    if (changedAny) {
+        UpdateWindowRegion();
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
 }
 
 void WidgetHostWindow::ApplyResizeSnapping(IWidget* activeWidget, float& w, float& h) {
@@ -681,6 +767,10 @@ void WidgetHostWindow::ApplyResizeSnapping(IWidget* activeWidget, float& w, floa
     if (snappedW) w = snapW;
     if (snappedH) h = snapH;
 
+    constexpr float RESIZE_GRID = 8.0f;
+    if (!snappedW) w = std::round(w / RESIZE_GRID) * RESIZE_GRID;
+    if (!snappedH) h = std::round(h / RESIZE_GRID) * RESIZE_GRID;
+
     // Enforce proportional scaling when resizing
     float baseW = activeWidget->GetBaseSize().width;
     float baseH = activeWidget->GetBaseSize().height;
@@ -703,12 +793,28 @@ void WidgetHostWindow::SyncWidgetBounds(float clockX, float clockY, float clockW
                                         float diskX, float diskY, float diskW, float diskH,
                                         float sysX, float sysY, float sysW, float sysH,
                                         float calX, float calY, float calW, float calH,
-                                        float memoX, float memoY, float memoW, float memoH) {
+                                        float memoX, float memoY, float memoW, float memoH,
+                                        float musicX, float musicY, float musicW, float musicH,
+                                        float countdownX, float countdownY, float countdownW, float countdownH,
+                                        float weatherX, float weatherY, float weatherW, float weatherH,
+                                        float pomodoroX, float pomodoroY, float pomodoroW, float pomodoroH,
+                                        float almanacX, float almanacY, float almanacW, float almanacH,
+                                        float spectrumX, float spectrumY, float spectrumW, float spectrumH,
+                                        float notesX, float notesY, float notesW, float notesH,
+                                        float momentsX, float momentsY, float momentsW, float momentsH) {
     if (auto* w = FindWidget(L"widget_clock")) { w->SetPosition(clockX, clockY); w->SetSize(clockW, clockH); }
     if (auto* w = FindWidget(L"widget_disk")) { w->SetPosition(diskX, diskY); w->SetSize(diskW, diskH); }
     if (auto* w = FindWidget(L"widget_sysmon")) { w->SetPosition(sysX, sysY); w->SetSize(sysW, sysH); }
     if (auto* w = FindWidget(L"widget_calendar")) { w->SetPosition(calX, calY); w->SetSize(calW, calH); }
     if (auto* w = FindWidget(L"widget_memo")) { w->SetPosition(memoX, memoY); w->SetSize(memoW, memoH); }
+    if (auto* w = FindWidget(L"widget_music")) { w->SetPosition(musicX, musicY); w->SetSize(musicW, musicH); }
+    if (auto* w = FindWidget(L"widget_countdown")) { w->SetPosition(countdownX, countdownY); w->SetSize(countdownW, countdownH); }
+    if (auto* w = FindWidget(L"widget_weather")) { w->SetPosition(weatherX, weatherY); w->SetSize(weatherW, weatherH); }
+    if (auto* w = FindWidget(L"widget_pomodoro")) { w->SetPosition(pomodoroX, pomodoroY); w->SetSize(pomodoroW, pomodoroH); }
+    if (auto* w = FindWidget(L"widget_almanac")) { w->SetPosition(almanacX, almanacY); w->SetSize(almanacW, almanacH); }
+    if (auto* w = FindWidget(L"widget_spectrum")) { w->SetPosition(spectrumX, spectrumY); w->SetSize(spectrumW, spectrumH); }
+    if (auto* w = FindWidget(L"widget_notes")) { w->SetPosition(notesX, notesY); w->SetSize(notesW, notesH); }
+    if (auto* w = FindWidget(L"widget_moments")) { w->SetPosition(momentsX, momentsY); w->SetSize(momentsW, momentsH); }
     UpdateWindowRegion();
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
@@ -717,6 +823,7 @@ void WidgetHostWindow::UpdateWindowRegion() {
     if (!m_hwnd) return;
 
     HRGN totalRgn = CreateRectRgn(0, 0, 0, 0);
+    HRGN blurRgn = CreateRectRgn(0, 0, 0, 0);
     for (const auto& w : m_widgets) {
         if (!w || !w->IsEnabled()) continue;
         D2D1_RECT_F b = w->GetBounds();
@@ -729,9 +836,21 @@ void WidgetHostWindow::UpdateWindowRegion() {
             CombineRgn(totalRgn, totalRgn, wr, RGN_OR);
             DeleteObject(wr);
         }
+        // 毛玻璃模糊区域按每个小组件卡片的圆角轮廓(16px)合并，圆角外不溢出色块
+        HRGN br = CreateRoundRectRgn(
+            static_cast<int>(std::floor(b.left)),
+            static_cast<int>(std::floor(b.top)),
+            static_cast<int>(std::ceil(b.right)) + 1,
+            static_cast<int>(std::ceil(b.bottom)) + 1,
+            32, 32);
+        if (br) {
+            CombineRgn(blurRgn, blurRgn, br, RGN_OR);
+            DeleteObject(br);
+        }
     }
 
     SetWindowRgn(m_hwnd, totalRgn, TRUE);
+    Core::ApplyBlurRegion(m_hwnd, blurRgn);
 }
 
 } // namespace Widgets

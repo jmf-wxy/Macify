@@ -8,6 +8,12 @@
 #include <cmath>
 #include <d2d1.h>
 #include "../widgets/MemoWidget.h"
+#include "../widgets/CountdownWidget.h"
+#include "../widgets/PomodoroWidget.h"
+#include "../widgets/AlmanacWidget.h"
+#include "../widgets/SpectrumWidget.h"
+#include "../widgets/NotesWidget.h"
+#include "../widgets/MomentsWidget.h"
 
 namespace Settings {
 
@@ -49,17 +55,18 @@ inline ThemePalette GetThemePalette(int themePreset, int accentColorIdx, float d
             p.widgetBorder = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.20f);
             break;
 
-        case 2: // 冰晶玻璃 (Ice Glass - airy crystal acrylic tint)
-            p.windowBg = D2D1::ColorF(0.14f, 0.18f, 0.24f, 0.96f);
-            p.sidebarBg = D2D1::ColorF(0.10f, 0.14f, 0.20f, 0.96f);
-            p.cardBg = D2D1::ColorF(0.20f, 0.26f, 0.35f, 0.75f);
-            p.border = D2D1::ColorF(0.70f, 0.88f, 1.00f, 0.28f);
-            p.dockBg = D2D1::ColorF(0.20f, 0.28f, 0.38f, dockOpacity * 0.85f);
-            p.dockBorder = D2D1::ColorF(0.70f, 0.88f, 1.00f, 0.35f);
-            p.drawerBg = D2D1::ColorF(0.12f, 0.18f, 0.26f, 0.90f);
-            p.drawerBorder = D2D1::ColorF(0.65f, 0.85f, 1.00f, 0.32f);
-            p.widgetBg = D2D1::ColorF(0.14f, 0.22f, 0.32f, widgetOpacity * 0.85f);
-            p.widgetBorder = D2D1::ColorF(0.65f, 0.85f, 1.00f, 0.32f);
+        case 2: // 冰晶玻璃 (Crystal Glass - neutral clear frosted glass, no blue cast)
+            // 中性低饱和 + 较低不透明度：配合 DWM 模糊呈现真实透明毛玻璃质感
+            p.windowBg = D2D1::ColorF(0.10f, 0.11f, 0.13f, 0.66f);
+            p.sidebarBg = D2D1::ColorF(0.07f, 0.08f, 0.10f, 0.60f);
+            p.cardBg = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.08f);
+            p.border = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f);
+            p.dockBg = D2D1::ColorF(0.10f, 0.11f, 0.13f, dockOpacity * 0.55f);
+            p.dockBorder = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.26f);
+            p.drawerBg = D2D1::ColorF(0.10f, 0.11f, 0.13f, 0.68f);
+            p.drawerBorder = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f);
+            p.widgetBg = D2D1::ColorF(0.10f, 0.11f, 0.13f, widgetOpacity * 0.78f);
+            p.widgetBorder = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f);
             break;
 
         case 3: // 极光紫 (Aurora Purple - deep mystical cosmic violet)
@@ -73,6 +80,20 @@ inline ThemePalette GetThemePalette(int themePreset, int accentColorIdx, float d
             p.drawerBorder = D2D1::ColorF(0.80f, 0.55f, 1.00f, 0.28f);
             p.widgetBg = D2D1::ColorF(0.15f, 0.10f, 0.24f, widgetOpacity);
             p.widgetBorder = D2D1::ColorF(0.75f, 0.55f, 0.95f, 0.28f);
+            break;
+
+        case 4: // 液态玻璃 (Liquid Glass - 真正零底色：只保留 DWM 模糊 + 高光描边)
+            // 所有背景色 alpha 一律为 0：不填充任何底色，透过毛玻璃直接看到桌面。
+            p.windowBg = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+            p.sidebarBg = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+            p.cardBg = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+            p.border = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.30f);
+            p.dockBg = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+            p.dockBorder = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.32f);
+            p.drawerBg = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+            p.drawerBorder = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.30f);
+            p.widgetBg = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+            p.widgetBorder = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.28f);
             break;
 
         case 0: // 深邃黑 (Deep Black - Apple dark mode obsidian)
@@ -138,6 +159,24 @@ struct AppConfig {
         widgetMemoY = curY;
         widgetMemoW = 220.0f;
         widgetMemoH = 135.0f;
+        curY += widgetMemoH + 10.0f;
+
+        widgetMusicX = defaultX;
+        widgetMusicY = curY;
+        widgetMusicW = 260.0f;
+        widgetMusicH = 120.0f;
+        curY += widgetMusicH + 10.0f;
+
+        widgetCountdownX = defaultX;
+        widgetCountdownY = curY;
+        widgetCountdownW = 220.0f;
+        widgetCountdownH = 150.0f;
+        curY += widgetCountdownH + 10.0f;
+
+        widgetWeatherX = defaultX;
+        widgetWeatherY = curY;
+        widgetWeatherW = 220.0f;
+        widgetWeatherH = 150.0f;
 
         if (memoItems.empty()) {
             memoItems = {
@@ -154,6 +193,7 @@ struct AppConfig {
     bool gameModeSuspend = true;
     bool showTrayIcon = true;
     bool notifyOnAppDrop = true;
+    bool hasSeenOnboarding = false;
 
     // 2. 底部 Dock 栏精细控制 (Dock Bar)
     float dockBaseSize = 58.0f;
@@ -196,8 +236,23 @@ struct AppConfig {
         }
     }
 
+    void UnhideApp(const std::wstring& name, const std::wstring& path) {
+        hiddenApps.erase(
+            std::remove_if(hiddenApps.begin(), hiddenApps.end(), [&](const std::wstring& entry) {
+                return (!name.empty() && entry == name) || (!path.empty() && entry == path);
+            }),
+            hiddenApps.end());
+    }
+
     void RestoreHiddenApps() {
         hiddenApps.clear();
+    }
+
+    // 恢复单个被屏蔽的应用：只移除 hiddenApps 中指定下标的条目（名称或路径）。
+    void UnhideHiddenEntryAt(size_t index) {
+        if (index < hiddenApps.size()) {
+            hiddenApps.erase(hiddenApps.begin() + static_cast<std::ptrdiff_t>(index));
+        }
     }
 
     // 4. 桌面小组件 (Desktop Widgets)
@@ -236,6 +291,81 @@ struct AppConfig {
     float widgetMemoH = 135.0f;
     std::vector<Widgets::MemoItem> memoItems;
 
+    // 桌面音乐组件
+    bool widgetMusicEnabled = false;
+    float widgetMusicX = 40.0f;
+    float widgetMusicY = 720.0f;
+    float widgetMusicW = 260.0f;
+    float widgetMusicH = 120.0f;
+
+    // 倒数日组件
+    bool widgetCountdownEnabled = false;
+    float widgetCountdownX = 40.0f;
+    float widgetCountdownY = 720.0f;
+    float widgetCountdownW = 220.0f;
+    float widgetCountdownH = 150.0f;
+    std::vector<Widgets::CountdownEvent> countdownItems;
+
+    // 天气组件
+    bool widgetWeatherEnabled = false;
+    float widgetWeatherX = 40.0f;
+    float widgetWeatherY = 720.0f;
+    float widgetWeatherW = 220.0f;
+    float widgetWeatherH = 150.0f;
+    std::wstring weatherCity = L"北京";
+
+    // 灵动岛（顶部胶囊）
+    bool islandEnabled = true;
+
+    // 番茄钟
+    bool widgetPomodoroEnabled = false;
+    float widgetPomodoroX = 40.0f;
+    float widgetPomodoroY = 720.0f;
+    float widgetPomodoroW = 240.0f;
+    float widgetPomodoroH = 200.0f;
+    int pomodoroMode = 0;
+    int pomodoroRemain = 1500;
+    int pomodoroCompleted = 0;
+    bool pomodoroRunning = false;
+
+    // 黄历
+    bool widgetAlmanacEnabled = false;
+    float widgetAlmanacX = 40.0f;
+    float widgetAlmanacY = 720.0f;
+    float widgetAlmanacW = 240.0f;
+    float widgetAlmanacH = 170.0f;
+
+    // 音频频谱
+    bool widgetSpectrumEnabled = false;
+    float widgetSpectrumX = 40.0f;
+    float widgetSpectrumY = 720.0f;
+    float widgetSpectrumW = 260.0f;
+    float widgetSpectrumH = 110.0f;
+
+    // 桌面便签
+    bool widgetNotesEnabled = false;
+    float widgetNotesX = 40.0f;
+    float widgetNotesY = 720.0f;
+    float widgetNotesW = 240.0f;
+    float widgetNotesH = 180.0f;
+    std::wstring notesText = L"";
+
+    // 时光（照片轮播）
+    bool widgetMomentsEnabled = false;
+    float widgetMomentsX = 40.0f;
+    float widgetMomentsY = 720.0f;
+    float widgetMomentsW = 280.0f;
+    float widgetMomentsH = 180.0f;
+    std::wstring momentsFolder = L"";
+    float momentsInterval = 8.0f;
+
+    // 系统功能
+    bool hideDesktopIcons = false;   // 双击桌面隐藏图标
+    bool taskbarTransparent = false; // 任务栏透明美化
+    bool wallpaperEnabled = false;   // 静态壁纸轮播
+    std::wstring wallpaperFolder = L"";
+    float wallpaperInterval = 60.0f; // 分钟
+
     bool widgetLockPosition = false;
     float widgetOpacity = 0.85f;
 
@@ -250,6 +380,22 @@ struct AppConfig {
             widgetCalendarX = x; widgetCalendarY = y; widgetCalendarW = w; widgetCalendarH = h;
         } else if (id == L"widget_memo") {
             widgetMemoX = x; widgetMemoY = y; widgetMemoW = w; widgetMemoH = h;
+        } else if (id == L"widget_music") {
+            widgetMusicX = x; widgetMusicY = y; widgetMusicW = w; widgetMusicH = h;
+        } else if (id == L"widget_countdown") {
+            widgetCountdownX = x; widgetCountdownY = y; widgetCountdownW = w; widgetCountdownH = h;
+        } else if (id == L"widget_weather") {
+            widgetWeatherX = x; widgetWeatherY = y; widgetWeatherW = w; widgetWeatherH = h;
+        } else if (id == L"widget_pomodoro") {
+            widgetPomodoroX = x; widgetPomodoroY = y; widgetPomodoroW = w; widgetPomodoroH = h;
+        } else if (id == L"widget_almanac") {
+            widgetAlmanacX = x; widgetAlmanacY = y; widgetAlmanacW = w; widgetAlmanacH = h;
+        } else if (id == L"widget_spectrum") {
+            widgetSpectrumX = x; widgetSpectrumY = y; widgetSpectrumW = w; widgetSpectrumH = h;
+        } else if (id == L"widget_notes") {
+            widgetNotesX = x; widgetNotesY = y; widgetNotesW = w; widgetNotesH = h;
+        } else if (id == L"widget_moments") {
+            widgetMomentsX = x; widgetMomentsY = y; widgetMomentsW = w; widgetMomentsH = h;
         }
     }
 
@@ -276,12 +422,28 @@ struct AppConfig {
         float sysMonBaseH = 115.0f;
         float calBaseH = 165.0f;
         float memoBaseH = 135.0f;
+        float musicBaseH = 120.0f;
+        float countdownBaseH = 150.0f;
+        float weatherBaseH = 150.0f;
+        float pomodoroBaseH = 200.0f;
+        float almanacBaseH = 170.0f;
+        float spectrumBaseH = 110.0f;
+        float notesBaseH = 180.0f;
+        float momentsBaseH = 180.0f;
 
         widgetClockW = targetW; widgetClockH = std::round(clockBaseH * ratio);
         widgetDiskW = targetW; widgetDiskH = std::round(diskBaseH * ratio);
         widgetSysMonW = targetW; widgetSysMonH = std::round(sysMonBaseH * ratio);
         widgetCalendarW = targetW; widgetCalendarH = std::round(calBaseH * ratio);
         widgetMemoW = targetW; widgetMemoH = std::round(memoBaseH * ratio);
+        widgetMusicW = targetW; widgetMusicH = std::round(musicBaseH * ratio);
+        widgetCountdownW = targetW; widgetCountdownH = std::round(countdownBaseH * ratio);
+        widgetWeatherW = targetW; widgetWeatherH = std::round(weatherBaseH * ratio);
+        widgetPomodoroW = targetW; widgetPomodoroH = std::round(pomodoroBaseH * ratio);
+        widgetAlmanacW = targetW; widgetAlmanacH = std::round(almanacBaseH * ratio);
+        widgetSpectrumW = targetW; widgetSpectrumH = std::round(spectrumBaseH * ratio);
+        widgetNotesW = targetW; widgetNotesH = std::round(notesBaseH * ratio);
+        widgetMomentsW = targetW; widgetMomentsH = std::round(momentsBaseH * ratio);
 
         // Reposition sequentially from top-right with 10px spacing
         float curY = 25.0f;
@@ -300,6 +462,30 @@ struct AppConfig {
         if (widgetCalendarEnabled) curY += widgetCalendarH + gap;
 
         widgetMemoX = newX; widgetMemoY = curY;
+        if (widgetMemoEnabled) curY += widgetMemoH + gap;
+
+        widgetMusicX = newX; widgetMusicY = curY;
+        if (widgetMusicEnabled) curY += widgetMusicH + gap;
+
+        widgetCountdownX = newX; widgetCountdownY = curY;
+        if (widgetCountdownEnabled) curY += widgetCountdownH + gap;
+
+        widgetWeatherX = newX; widgetWeatherY = curY;
+        if (widgetWeatherEnabled) curY += widgetWeatherH + gap;
+
+        widgetPomodoroX = newX; widgetPomodoroY = curY;
+        if (widgetPomodoroEnabled) curY += widgetPomodoroH + gap;
+
+        widgetAlmanacX = newX; widgetAlmanacY = curY;
+        if (widgetAlmanacEnabled) curY += widgetAlmanacH + gap;
+
+        widgetSpectrumX = newX; widgetSpectrumY = curY;
+        if (widgetSpectrumEnabled) curY += widgetSpectrumH + gap;
+
+        widgetNotesX = newX; widgetNotesY = curY;
+        if (widgetNotesEnabled) curY += widgetNotesH + gap;
+
+        widgetMomentsX = newX; widgetMomentsY = curY;
     }
 
     void ResetWidgetLayout() {
@@ -308,7 +494,7 @@ struct AppConfig {
     }
 
     // 5. 个性化主题与外观 (Themes & Appearance)
-    int themePreset = 0; // 0: 深邃夜空黑, 1: 太空灰, 2: 纯净磨砂水晶, 3: 极光幻紫
+    int themePreset = 0; // 0: 深邃黑, 1: 太空灰, 2: 冰晶玻璃, 3: 极光紫, 4: 液态玻璃（零底色）
     int accentColor = 0; // 0: Mac经典蓝 (#0A84FF), 1: 翡翠绿 (#30D158), 2: 霓虹紫 (#BF5AF2), 3: 珊瑚红 (#FF453A)
     float cornerRadius = 24.0f;
 
@@ -406,6 +592,28 @@ struct AppConfig {
             { L"Macify 开源桌面套件", true }
         };
 
+        widgetMusicEnabled = false;
+        widgetCountdownEnabled = false;
+        countdownItems = {
+            { L"元旦", L"2027-01-01", true }
+        };
+        widgetWeatherEnabled = false;
+        weatherCity = L"北京";
+        islandEnabled = true;
+
+        widgetPomodoroEnabled = false;
+        pomodoroMode = 0; pomodoroRemain = 1500; pomodoroCompleted = 0; pomodoroRunning = false;
+        widgetAlmanacEnabled = false;
+        widgetSpectrumEnabled = false;
+        widgetNotesEnabled = false;
+        notesText = L"";
+        widgetMomentsEnabled = false;
+        momentsFolder = L""; momentsInterval = 8.0f;
+        hideDesktopIcons = false;
+        taskbarTransparent = false;
+        wallpaperEnabled = false;
+        wallpaperFolder = L""; wallpaperInterval = 60.0f;
+
         widgetLockPosition = false;
         widgetOpacity = 0.85f;
         widgetSizePreset = 1;
@@ -464,12 +672,34 @@ struct AppConfig {
             }
         };
 
+        auto parseWString = [&content](const std::string& key, const std::wstring& defaultVal) -> std::wstring {
+            size_t pos = content.find("\"" + key + "\"");
+            if (pos == std::string::npos) return defaultVal;
+            size_t colon = content.find(':', pos);
+            if (colon == std::string::npos) return defaultVal;
+            size_t q1 = content.find('"', colon);
+            if (q1 == std::string::npos) return defaultVal;
+            size_t q2 = content.find('"', q1 + 1);
+            if (q2 == std::string::npos) return defaultVal;
+            std::string u8 = content.substr(q1 + 1, q2 - q1 - 1);
+            int wlen = MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), -1, nullptr, 0);
+            if (wlen > 0) {
+                std::wstring res(wlen, 0);
+                MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), -1, &res[0], wlen);
+                if (!res.empty() && res.back() == L'\0') res.pop_back();
+                return res;
+            }
+            return defaultVal;
+        };
+
         // 1. General
         autoStart = CheckRegistryAutoStart();
         hideWindowsTaskbar = parseBool("hideWindowsTaskbar", hideWindowsTaskbar);
         gameModeSuspend = parseBool("gameModeSuspend", gameModeSuspend);
         showTrayIcon = parseBool("showTrayIcon", showTrayIcon);
         notifyOnAppDrop = parseBool("notifyOnAppDrop", notifyOnAppDrop);
+        hasSeenOnboarding = parseBool("hasSeenOnboarding", hasSeenOnboarding);
+        islandEnabled = parseBool("islandEnabled", islandEnabled);
 
         // 2. Dock
         dockBaseSize = parseFloat("baseIconSize", dockBaseSize);
@@ -687,6 +917,68 @@ struct AppConfig {
         widgetMemoW = parseFloat("memoW", widgetMemoW);
         widgetMemoH = parseFloat("memoH", widgetMemoH);
 
+        widgetMusicEnabled = parseBool("musicEnabled", widgetMusicEnabled);
+        widgetMusicX = parseFloat("musicX", widgetMusicX);
+        widgetMusicY = parseFloat("musicY", widgetMusicY);
+        widgetMusicW = parseFloat("musicW", widgetMusicW);
+        widgetMusicH = parseFloat("musicH", widgetMusicH);
+
+        widgetCountdownEnabled = parseBool("countdownEnabled", widgetCountdownEnabled);
+        widgetCountdownX = parseFloat("countdownX", widgetCountdownX);
+        widgetCountdownY = parseFloat("countdownY", widgetCountdownY);
+        widgetCountdownW = parseFloat("countdownW", widgetCountdownW);
+        widgetCountdownH = parseFloat("countdownH", widgetCountdownH);
+
+        widgetWeatherEnabled = parseBool("weatherEnabled", widgetWeatherEnabled);
+        widgetWeatherX = parseFloat("weatherX", widgetWeatherX);
+        widgetWeatherY = parseFloat("weatherY", widgetWeatherY);
+        widgetWeatherW = parseFloat("weatherW", widgetWeatherW);
+        widgetWeatherH = parseFloat("weatherH", widgetWeatherH);
+        weatherCity = parseWString("weatherCity", weatherCity);
+
+        widgetPomodoroEnabled = parseBool("pomodoroEnabled", widgetPomodoroEnabled);
+        widgetPomodoroX = parseFloat("pomodoroX", widgetPomodoroX);
+        widgetPomodoroY = parseFloat("pomodoroY", widgetPomodoroY);
+        widgetPomodoroW = parseFloat("pomodoroW", widgetPomodoroW);
+        widgetPomodoroH = parseFloat("pomodoroH", widgetPomodoroH);
+        pomodoroMode = parseInt("pomodoroMode", pomodoroMode);
+        pomodoroRemain = parseInt("pomodoroRemain", pomodoroRemain);
+        pomodoroCompleted = parseInt("pomodoroCompleted", pomodoroCompleted);
+        pomodoroRunning = parseBool("pomodoroRunning", false); // 启动时不自动恢复计时
+
+        widgetAlmanacEnabled = parseBool("almanacEnabled", widgetAlmanacEnabled);
+        widgetAlmanacX = parseFloat("almanacX", widgetAlmanacX);
+        widgetAlmanacY = parseFloat("almanacY", widgetAlmanacY);
+        widgetAlmanacW = parseFloat("almanacW", widgetAlmanacW);
+        widgetAlmanacH = parseFloat("almanacH", widgetAlmanacH);
+
+        widgetSpectrumEnabled = parseBool("spectrumEnabled", widgetSpectrumEnabled);
+        widgetSpectrumX = parseFloat("spectrumX", widgetSpectrumX);
+        widgetSpectrumY = parseFloat("spectrumY", widgetSpectrumY);
+        widgetSpectrumW = parseFloat("spectrumW", widgetSpectrumW);
+        widgetSpectrumH = parseFloat("spectrumH", widgetSpectrumH);
+
+        widgetNotesEnabled = parseBool("notesEnabled", widgetNotesEnabled);
+        widgetNotesX = parseFloat("notesX", widgetNotesX);
+        widgetNotesY = parseFloat("notesY", widgetNotesY);
+        widgetNotesW = parseFloat("notesW", widgetNotesW);
+        widgetNotesH = parseFloat("notesH", widgetNotesH);
+        notesText = parseWString("notesText", notesText);
+
+        widgetMomentsEnabled = parseBool("momentsEnabled", widgetMomentsEnabled);
+        widgetMomentsX = parseFloat("momentsX", widgetMomentsX);
+        widgetMomentsY = parseFloat("momentsY", widgetMomentsY);
+        widgetMomentsW = parseFloat("momentsW", widgetMomentsW);
+        widgetMomentsH = parseFloat("momentsH", widgetMomentsH);
+        momentsFolder = parseWString("momentsFolder", momentsFolder);
+        momentsInterval = parseFloat("momentsInterval", momentsInterval);
+
+        hideDesktopIcons = parseBool("hideDesktopIcons", hideDesktopIcons);
+        taskbarTransparent = parseBool("taskbarTransparent", taskbarTransparent);
+        wallpaperEnabled = parseBool("wallpaperEnabled", wallpaperEnabled);
+        wallpaperFolder = parseWString("wallpaperFolder", wallpaperFolder);
+        wallpaperInterval = parseFloat("wallpaperInterval", wallpaperInterval);
+
         widgetLockPosition = parseBool("widgetLockPosition", widgetLockPosition);
         widgetOpacity = parseFloat("widgetOpacity", widgetOpacity);
         widgetSizePreset = parseInt("widgetSizePreset", widgetSizePreset);
@@ -766,15 +1058,74 @@ struct AppConfig {
             };
         }
 
+        size_t countdownPos = content.find("\"countdowns\"");
+        if (countdownPos != std::string::npos) {
+            size_t openBracket = content.find('[', countdownPos);
+            size_t closeBracket = content.find(']', openBracket);
+            if (openBracket != std::string::npos && closeBracket != std::string::npos) {
+                countdownItems.clear();
+                std::string arrStr = content.substr(openBracket, closeBracket - openBracket + 1);
+                size_t p = 0;
+                while ((p = arrStr.find('{', p)) != std::string::npos) {
+                    size_t endObj = arrStr.find('}', p);
+                    if (endObj == std::string::npos) break;
+                    std::string obj = arrStr.substr(p, endObj - p + 1);
+
+                    auto extractVal = [&obj](const std::string& key) -> std::string {
+                        size_t kpos = obj.find("\"" + key + "\"");
+                        if (kpos == std::string::npos) return "";
+                        size_t col = obj.find(':', kpos);
+                        if (col == std::string::npos) return "";
+                        size_t q1 = obj.find('"', col);
+                        if (q1 == std::string::npos) return "";
+                        size_t q2 = obj.find('"', q1 + 1);
+                        if (q2 == std::string::npos) return "";
+                        return obj.substr(q1 + 1, q2 - q1 - 1);
+                    };
+                    auto extractBool = [&obj](const std::string& key, bool def) -> bool {
+                        size_t kpos = obj.find("\"" + key + "\"");
+                        if (kpos == std::string::npos) return def;
+                        size_t col = obj.find(':', kpos);
+                        if (col == std::string::npos) return def;
+                        size_t t = obj.find("true", col);
+                        size_t f = obj.find("false", col);
+                        if (t != std::string::npos && (f == std::string::npos || t < f)) return true;
+                        if (f != std::string::npos) return false;
+                        return def;
+                    };
+                    auto toWString = [](const std::string& s) -> std::wstring {
+                        int wlen = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+                        if (wlen > 0) {
+                            std::wstring res(wlen, 0);
+                            MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &res[0], wlen);
+                            if (!res.empty() && res.back() == L'\0') res.pop_back();
+                            return res;
+                        }
+                        return L"";
+                    };
+
+                    Widgets::CountdownEvent ev;
+                    ev.title = toWString(extractVal("title"));
+                    ev.date = toWString(extractVal("date"));
+                    ev.showOnIsland = extractBool("showOnIsland", false);
+                    if (!ev.title.empty() && !ev.date.empty()) {
+                        countdownItems.push_back(ev);
+                    }
+                    p = endObj + 1;
+                }
+            }
+        }
+
         // 5. Appearance
-        themePreset = parseInt("themePreset", themePreset);
-        accentColor = parseInt("accentColor", accentColor);
+        themePreset = std::clamp(parseInt("themePreset", themePreset), 0, 4);
+        accentColor = std::clamp(parseInt("accentColor", accentColor), 0, 3);
         cornerRadius = parseFloat("cornerRadius", cornerRadius);
     }
 
     void SaveToFile(const std::wstring& filePath, const std::string& existingPinnedAppsJson = "") const {
         std::ostringstream ss;
         ss << "{\n";
+        ss << "  \"schemaVersion\": 1,\n";
         
         // 1. General
         ss << "  \"general\": {\n";
@@ -782,7 +1133,9 @@ struct AppConfig {
         ss << "    \"hideWindowsTaskbar\": " << (hideWindowsTaskbar ? "true" : "false") << ",\n";
         ss << "    \"gameModeSuspend\": " << (gameModeSuspend ? "true" : "false") << ",\n";
         ss << "    \"showTrayIcon\": " << (showTrayIcon ? "true" : "false") << ",\n";
-        ss << "    \"notifyOnAppDrop\": " << (notifyOnAppDrop ? "true" : "false") << "\n";
+        ss << "    \"notifyOnAppDrop\": " << (notifyOnAppDrop ? "true" : "false") << ",\n";
+        ss << "    \"hasSeenOnboarding\": " << (hasSeenOnboarding ? "true" : "false") << ",\n";
+        ss << "    \"islandEnabled\": " << (islandEnabled ? "true" : "false") << "\n";
         ss << "  },\n";
 
         // 2. Dock
@@ -946,6 +1299,90 @@ struct AppConfig {
             ss << "      }" << (i + 1 < memoItems.size() ? "," : "") << "\n";
         }
         ss << "    ],\n";
+
+        ss << "    \"musicEnabled\": " << (widgetMusicEnabled ? "true" : "false") << ",\n";
+        ss << "    \"musicX\": " << widgetMusicX << ",\n";
+        ss << "    \"musicY\": " << widgetMusicY << ",\n";
+        ss << "    \"musicW\": " << widgetMusicW << ",\n";
+        ss << "    \"musicH\": " << widgetMusicH << ",\n";
+        ss << "    \"countdownEnabled\": " << (widgetCountdownEnabled ? "true" : "false") << ",\n";
+        ss << "    \"countdownX\": " << widgetCountdownX << ",\n";
+        ss << "    \"countdownY\": " << widgetCountdownY << ",\n";
+        ss << "    \"countdownW\": " << widgetCountdownW << ",\n";
+        ss << "    \"countdownH\": " << widgetCountdownH << ",\n";
+        ss << "    \"weatherEnabled\": " << (widgetWeatherEnabled ? "true" : "false") << ",\n";
+        ss << "    \"weatherX\": " << widgetWeatherX << ",\n";
+        ss << "    \"weatherY\": " << widgetWeatherY << ",\n";
+        ss << "    \"weatherW\": " << widgetWeatherW << ",\n";
+        ss << "    \"weatherH\": " << widgetWeatherH << ",\n";
+
+        auto toEscUtf8 = [](const std::wstring& ws) -> std::string {
+            int len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            std::string u8(len > 1 ? len - 1 : 0, '\0');
+            if (len > 1) WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, &u8[0], len, nullptr, nullptr);
+            std::string escaped;
+            for (char c : u8) {
+                if (c == '\\') escaped += "\\\\";
+                else if (c == '"') escaped += "\\\"";
+                else escaped += c;
+            }
+            return escaped;
+        };
+
+        ss << "    \"weatherCity\": \"" << toEscUtf8(weatherCity) << "\",\n";
+        ss << "    \"countdowns\": [\n";
+        for (size_t i = 0; i < countdownItems.size(); ++i) {
+            ss << "      {\n";
+            ss << "        \"title\": \"" << toEscUtf8(countdownItems[i].title) << "\",\n";
+            ss << "        \"date\": \"" << toEscUtf8(countdownItems[i].date) << "\",\n";
+            ss << "        \"showOnIsland\": " << (countdownItems[i].showOnIsland ? "true" : "false") << "\n";
+            ss << "      }" << (i + 1 < countdownItems.size() ? "," : "") << "\n";
+        }
+        ss << "    ],\n";
+
+        ss << "    \"pomodoroEnabled\": " << (widgetPomodoroEnabled ? "true" : "false") << ",\n";
+        ss << "    \"pomodoroX\": " << widgetPomodoroX << ",\n";
+        ss << "    \"pomodoroY\": " << widgetPomodoroY << ",\n";
+        ss << "    \"pomodoroW\": " << widgetPomodoroW << ",\n";
+        ss << "    \"pomodoroH\": " << widgetPomodoroH << ",\n";
+        ss << "    \"pomodoroMode\": " << pomodoroMode << ",\n";
+        ss << "    \"pomodoroRemain\": " << pomodoroRemain << ",\n";
+        ss << "    \"pomodoroCompleted\": " << pomodoroCompleted << ",\n";
+        ss << "    \"pomodoroRunning\": " << (pomodoroRunning ? "true" : "false") << ",\n";
+
+        ss << "    \"almanacEnabled\": " << (widgetAlmanacEnabled ? "true" : "false") << ",\n";
+        ss << "    \"almanacX\": " << widgetAlmanacX << ",\n";
+        ss << "    \"almanacY\": " << widgetAlmanacY << ",\n";
+        ss << "    \"almanacW\": " << widgetAlmanacW << ",\n";
+        ss << "    \"almanacH\": " << widgetAlmanacH << ",\n";
+
+        ss << "    \"spectrumEnabled\": " << (widgetSpectrumEnabled ? "true" : "false") << ",\n";
+        ss << "    \"spectrumX\": " << widgetSpectrumX << ",\n";
+        ss << "    \"spectrumY\": " << widgetSpectrumY << ",\n";
+        ss << "    \"spectrumW\": " << widgetSpectrumW << ",\n";
+        ss << "    \"spectrumH\": " << widgetSpectrumH << ",\n";
+
+        ss << "    \"notesEnabled\": " << (widgetNotesEnabled ? "true" : "false") << ",\n";
+        ss << "    \"notesX\": " << widgetNotesX << ",\n";
+        ss << "    \"notesY\": " << widgetNotesY << ",\n";
+        ss << "    \"notesW\": " << widgetNotesW << ",\n";
+        ss << "    \"notesH\": " << widgetNotesH << ",\n";
+        ss << "    \"notesText\": \"" << toEscUtf8(notesText) << "\",\n";
+
+        ss << "    \"momentsEnabled\": " << (widgetMomentsEnabled ? "true" : "false") << ",\n";
+        ss << "    \"momentsX\": " << widgetMomentsX << ",\n";
+        ss << "    \"momentsY\": " << widgetMomentsY << ",\n";
+        ss << "    \"momentsW\": " << widgetMomentsW << ",\n";
+        ss << "    \"momentsH\": " << widgetMomentsH << ",\n";
+        ss << "    \"momentsFolder\": \"" << toEscUtf8(momentsFolder) << "\",\n";
+        ss << "    \"momentsInterval\": " << momentsInterval << ",\n";
+
+        ss << "    \"hideDesktopIcons\": " << (hideDesktopIcons ? "true" : "false") << ",\n";
+        ss << "    \"taskbarTransparent\": " << (taskbarTransparent ? "true" : "false") << ",\n";
+        ss << "    \"wallpaperEnabled\": " << (wallpaperEnabled ? "true" : "false") << ",\n";
+        ss << "    \"wallpaperFolder\": \"" << toEscUtf8(wallpaperFolder) << "\",\n";
+        ss << "    \"wallpaperInterval\": " << wallpaperInterval << ",\n";
+
         ss << "    \"lockPosition\": " << (widgetLockPosition ? "true" : "false") << ",\n";
         ss << "    \"widgetSizePreset\": " << widgetSizePreset << ",\n";
         ss << "    \"opacity\": " << widgetOpacity << "\n";
@@ -959,11 +1396,26 @@ struct AppConfig {
         ss << "  }\n";
         ss << "}\n";
 
+        // Atomic write: flush to a sibling .tmp file first, then replace the real
+        // config in one rename so a crash / power loss never truncates config.json.
         std::string jsonStr = ss.str();
-        std::ofstream file(filePath.c_str(), std::ios::trunc);
+        std::wstring tmpPath = filePath + L".tmp";
+        std::ofstream file(tmpPath.c_str(), std::ios::trunc | std::ios::binary);
         if (file.is_open()) {
             file << jsonStr;
+            file.flush();
+            bool ok = file.good();
             file.close();
+            if (ok && MoveFileExW(tmpPath.c_str(), filePath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                return;
+            }
+        }
+        // Fallback (e.g. rename blocked by a scanner): direct write.
+        DeleteFileW(tmpPath.c_str());
+        std::ofstream fallback(filePath.c_str(), std::ios::trunc | std::ios::binary);
+        if (fallback.is_open()) {
+            fallback << jsonStr;
+            fallback.close();
         }
     }
 };

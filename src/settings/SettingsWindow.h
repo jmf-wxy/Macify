@@ -17,6 +17,7 @@ struct SettingsCallbacks {
     std::function<void()> onReloadApps;
     std::function<void()> onRestartApp;
     std::function<void()> onAddAppsFromExplorer;
+    std::function<void()> onShowOnboarding;
 };
 
 class SettingsWindow {
@@ -43,6 +44,10 @@ private:
     void OnLButtonUp(int x, int y);
     void OnMouseMove(int x, int y);
     void OnKeyDown(WPARAM vk);
+    void OnMouseWheel(int delta);
+
+    // Content card width: follows the (possibly shrunk) window so cards never clip.
+    float ContentWidth() const;
 
     // Render helpers
     void DrawHeader(ID2D1RenderTarget* rt);
@@ -63,7 +68,8 @@ private:
                        const wchar_t* title, const wchar_t* desc, float value, float minVal, float maxVal, 
                        const wchar_t* unit, int sliderId);
     void DrawSegmentedRow(ID2D1RenderTarget* rt, float x, float y, float w, float h,
-                          const wchar_t* title, const wchar_t* desc, const std::vector<std::wstring>& options, int selectedIdx, int segId);
+                          const wchar_t* title, const wchar_t* desc, const std::vector<std::wstring>& options, int selectedIdx, int segId,
+                          float segW);
     void DrawButton(ID2D1RenderTarget* rt, float x, float y, float w, float h,
                     const wchar_t* text, bool isPrimary, int buttonId);
 
@@ -93,6 +99,8 @@ private:
     int m_hoveredButton;
     int m_mouseX;
     int m_mouseY;
+    float m_widgetsScrollY;   // 组件页滚动偏移（正值向上滚）
+    float m_widgetsScrollMax; // 最大滚动量
 
     // Color theme
     D2D1_COLOR_F GetAccentColor() const;

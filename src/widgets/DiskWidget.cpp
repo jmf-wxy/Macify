@@ -133,13 +133,15 @@ void DiskWidget::RefreshDisks() {
     }
 }
 
-void DiskWidget::OnUpdate(float deltaTime) {
+bool DiskWidget::OnUpdate(float deltaTime) {
     m_timerAccumulator += deltaTime;
     // Check disk usage based on configured refresh interval (e.g. 10 - 30 minutes)
     if (m_timerAccumulator >= m_refreshInterval) {
         m_timerAccumulator = 0.0f;
         RefreshDisks();
+        return true;
     }
+    return false;
 }
 
 void DiskWidget::OnRender(ID2D1RenderTarget* pRT) {

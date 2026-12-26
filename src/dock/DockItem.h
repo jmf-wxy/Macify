@@ -32,6 +32,7 @@ struct DockItem {
     // Running state
     bool isRunning = false;
     bool isHovered = false;
+    std::wstring cachedResolvedLower;
 
     // Visual asset
     ID2D1Bitmap* pBitmap = nullptr;

@@ -13,7 +13,7 @@ public:
     std::wstring GetName() const override { return L"桌面日历小组件"; }
 
     void OnInit(ID2D1RenderTarget* pRT, IDWriteFactory* pDWrite) override;
-    void OnUpdate(float deltaTime) override;
+    bool OnUpdate(float deltaTime) override;
     void OnRender(ID2D1RenderTarget* pRT) override;
     void OnMouseEvent(const MouseEvent& evt) override;
 

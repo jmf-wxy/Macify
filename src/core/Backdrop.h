@@ -98,4 +98,25 @@ inline void EnableBackdrop(HWND hwnd, DWM_BACKDROP_TYPE type = BACKDROP_TRANSIEN
     DwmExtendFrameIntoClientArea(hwnd, &margins);
 }
 
+// 真正的高斯毛玻璃模糊（DWM blur-behind），模糊区域严格限制在传入的形状内。
+// 相比 DWMWA_SYSTEMBACKDROP_TYPE（系统亚克力会铺满整个窗口矩形，圆角外露出灰色边角），
+// 这种方式的模糊可以被圆角区域精确裁剪，适合本项目自绘圆角卡片的无边框窗口。
+// 注意：DWM 在调用时复制区域数据，调用后即可释放 rgn。
+inline void ApplyBlurRegion(HWND hwnd, HRGN rgn) {
+    if (!hwnd || !rgn) return;
+    DWM_BLURBEHIND bb = {};
+    bb.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+    bb.fEnable = TRUE;
+    bb.hRgnBlur = rgn;
+    DwmEnableBlurBehindWindow(hwnd, &bb);
+    DeleteObject(rgn);
+}
+
+// 圆角矩形（客户区坐标）毛玻璃：用于 Dock / 启动台 / 设置 / 引导等整窗圆角卡片。
+inline void EnableRoundedBlurBehind(HWND hwnd, int left, int top, int right, int bottom, int radius) {
+    if (!hwnd) return;
+    HRGN rgn = CreateRoundRectRgn(left, top, right + 1, bottom + 1, radius * 2, radius * 2);
+    ApplyBlurRegion(hwnd, rgn);
+}
+
 } // namespace Core

@@ -132,13 +132,15 @@ void SysMonitorWidget::SampleCpuAndMemory() {
     }
 }
 
-void SysMonitorWidget::OnUpdate(float deltaTime) {
+bool SysMonitorWidget::OnUpdate(float deltaTime) {
     m_timerAccumulator += deltaTime;
     // Update performance stats every 1.5 seconds to keep 0% CPU overhead
     if (m_timerAccumulator >= 1.5f) {
         m_timerAccumulator = 0.0f;
         SampleCpuAndMemory();
+        return true;
     }
+    return false;
 }
 
 void SysMonitorWidget::OnRender(ID2D1RenderTarget* pRT) {

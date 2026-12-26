@@ -36,6 +36,9 @@ if %errorlevel% equ 0 (
         src/main.cpp ^
         src/core/D2DContext.cpp ^
         src/core/InputBox.cpp ^
+        src/core/OnboardingWindow.cpp ^
+        src/core/SystemFeatures.cpp ^
+        src/core/DesktopDoubleClick.cpp ^
         src/dock/DockWindow.cpp ^
         src/drawer/AppScanner.cpp ^
         src/drawer/DrawerWindow.cpp ^
@@ -44,10 +47,20 @@ if %errorlevel% equ 0 (
         src/widgets/SysMonitorWidget.cpp ^
         src/widgets/CalendarWidget.cpp ^
         src/widgets/MemoWidget.cpp ^
+        src/widgets/MusicWidget.cpp ^
+        src/widgets/CountdownWidget.cpp ^
+        src/widgets/WeatherWidget.cpp ^
+        src/widgets/PomodoroWidget.cpp ^
+        src/widgets/AlmanacWidget.cpp ^
+        src/widgets/SpectrumWidget.cpp ^
+        src/widgets/NotesWidget.cpp ^
+        src/widgets/MomentsWidget.cpp ^
         src/widgets/WidgetHostWindow.cpp ^
+        src/core/MediaController.cpp ^
+        src/island/DynamicIslandWindow.cpp ^
         src/settings/SettingsWindow.cpp ^
         !RES_OBJ! ^
-        -ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lole32 -lshell32 -lgdi32 -luser32 -luuid -ladvapi32 -lcomdlg32 -lpowrprof ^
+        -ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lole32 -lshell32 -lshlwapi -lgdi32 -luser32 -luuid -ladvapi32 -lcomdlg32 -lpowrprof -lwinhttp ^
         -o bin/MacDesktopBeauty.exe
         
     if !errorlevel! equ 0 (
@@ -59,6 +72,10 @@ if %errorlevel% equ 0 (
             echo [*] Preserved existing user configuration in bin\config.json
         )
         if exist "app.ico" copy /Y app.ico bin\app.ico >nul
+        if exist "assets" (
+            if not exist "bin\assets" mkdir bin\assets
+            xcopy /E /Y /Q assets bin\assets >nul
+        )
         echo ========================================================
         echo [SUCCESS] Build succeeded: bin\MacDesktopBeauty.exe
         echo Binary size: ~580 KB (Pure native, ultra-low memory)

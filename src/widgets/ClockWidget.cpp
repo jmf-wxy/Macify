@@ -88,7 +88,7 @@ void ClockWidget::OnInit(ID2D1RenderTarget* pRT, IDWriteFactory* pDWrite) {
     OnUpdate(1.0f);
 }
 
-void ClockWidget::OnUpdate(float deltaTime) {
+bool ClockWidget::OnUpdate(float deltaTime) {
     m_timerAccumulator += deltaTime;
     if (m_timerAccumulator >= 1.0f) {
         m_timerAccumulator = 0.0f;
@@ -108,17 +108,23 @@ void ClockWidget::OnUpdate(float deltaTime) {
         } else {
             swprintf_s(timeBuf, L"%02d:%02d", hour, st.wMinute);
         }
-        m_timeString = timeBuf;
 
+        std::wstring newTime = timeBuf;
+        std::wstring newDate;
         if (m_showDate) {
             const wchar_t* weekDays[] = { L"周日", L"周一", L"周二", L"周三", L"周四", L"周五", L"周六" };
             wchar_t dateBuf[64];
             swprintf_s(dateBuf, L"%d月%d日 %s", st.wMonth, st.wDay, weekDays[st.wDayOfWeek % 7]);
-            m_dateString = dateBuf;
-        } else {
-            m_dateString = L"";
+            newDate = dateBuf;
+        }
+
+        if (newTime != m_timeString || newDate != m_dateString) {
+            m_timeString = std::move(newTime);
+            m_dateString = std::move(newDate);
+            return true;
         }
     }
+    return false;
 }
 
 void ClockWidget::OnRender(ID2D1RenderTarget* pRT) {

@@ -9,6 +9,10 @@ build/
 # Temporary scratch folder
 scratch/
 
+# Local workspace / uploaded scratch files (not part of the app)
+.workbuddy/
+uploads/
+
 # IDE / Editor configuration
 .vscode/
 .vs/
